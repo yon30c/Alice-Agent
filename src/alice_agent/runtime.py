@@ -1,4 +1,4 @@
-"""Sequential orchestration with fresh contexts and recursive decomposition."""
+"""Sequential orchestration with fresh contexts and bounded task retries."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ class WorkerContext:
     input_artifacts: tuple[Artifact, ...]
     child_results: tuple[tuple[str, str], ...] = ()
     child_artifacts: tuple[Artifact, ...] = ()
+    previous_failures: tuple[str, ...] = ()
     conversation: tuple[object, ...] = ()
 
 
@@ -48,7 +49,7 @@ class Decomposer(Protocol):
 
 
 class SequentialRunner:
-    """Runs ready work sequentially and assembles decomposed parent tasks."""
+    """Runs dependency-ready work sequentially with durable bounded retries."""
 
     def __init__(
         self,
@@ -59,15 +60,17 @@ class SequentialRunner:
         *,
         max_depth: int = 4,
         max_tasks: int = 100,
+        max_attempts: int = 2,
     ):
-        if max_depth < 0 or max_tasks < 1:
-            raise ValueError("Decomposition limits must be positive")
+        if max_depth < 0 or max_tasks < 1 or max_attempts < 1:
+            raise ValueError("Limits must be positive (depth may be zero)")
         self.store = store
         self.worker = worker
         self.verifier = verifier
         self.decomposer = decomposer
         self.max_depth = max_depth
         self.max_tasks = max_tasks
+        self.max_attempts = max_attempts
 
     def _depth(self, task: Task, tasks: list[Task]) -> int:
         by_id = {item.id: item for item in tasks}
@@ -80,6 +83,107 @@ class SequentialRunner:
                 raise ValueError(f"Unknown parent task: {parent_id}")
             parent_id = parent.parent_id
         return depth
+
+    def _execute_with_retries(
+        self,
+        objective_id: str,
+        task: Task,
+        assembling_parent: bool,
+    ) -> bool:
+        attempts = self.store.get_attempts(task.id)
+        if len(attempts) >= self.max_attempts:
+            self.store.set_task_status(task.id, TaskStatus.FAILED)
+            return False
+
+        selected_results = tuple(
+            (dependency_id, result)
+            for dependency_id in task.dependencies
+            if (result := self.store.get_result(dependency_id)) is not None
+        )
+        selected_artifacts = tuple(
+            artifact
+            for dependency_id in task.dependencies
+            for artifact in self.store.get_artifacts(dependency_id)
+        )
+
+        child_results: tuple[tuple[str, str], ...] = ()
+        child_artifacts: tuple[Artifact, ...] = ()
+        if assembling_parent:
+            children = self.store.get_children(task.id)
+            child_results = tuple(
+                (child.id, result)
+                for child in children
+                if (result := self.store.get_result(child.id)) is not None
+            )
+            child_artifacts = tuple(
+                artifact
+                for child in children
+                for artifact in self.store.get_artifacts(child.id)
+            )
+
+        while len(attempts) < self.max_attempts:
+            attempt = self.store.start_attempt(task.id)
+            previous_failures = tuple(
+                f"Attempt {item.number} ({item.error_category}): "
+                f"{item.error_message or 'unspecified failure'}"
+                for item in attempts if item.status == "failed"
+            )
+            context = WorkerContext(
+                objective_id=objective_id,
+                task=task,
+                input_results=selected_results,
+                input_artifacts=selected_artifacts,
+                child_results=child_results,
+                child_artifacts=child_artifacts,
+                previous_failures=previous_failures,
+            )
+
+            try:
+                output = self.worker.execute(context)
+                if not isinstance(output, TaskOutput):
+                    raise TypeError("Worker must return TaskOutput")
+                if any(item.task_id != task.id for item in output.artifacts):
+                    raise ValueError(
+                        "Worker artifacts must belong to the executing task"
+                    )
+
+                self.store.save_result(task.id, output.result, output.artifacts)
+                self.store.set_task_status(task.id, TaskStatus.VERIFYING)
+                verification = self.verifier.verify(task, output)
+                if not isinstance(verification, Verification):
+                    raise TypeError("Verifier must return Verification")
+
+                if verification.accepted:
+                    self.store.finish_attempt(
+                        attempt.id,
+                        output=output.result,
+                        next_task_status=TaskStatus.COMPLETED,
+                    )
+                    return True
+
+                error_category = "verification"
+                error_message = verification.reason or "Acceptance criteria not met"
+            except Exception as exc:
+                error_category = type(exc).__name__
+                error_message = str(exc).strip() or type(exc).__name__
+                output = None
+
+            attempts_remaining = len(attempts) + 1 < self.max_attempts
+            next_status = (
+                TaskStatus.PENDING if attempts_remaining else TaskStatus.FAILED
+            )
+            self.store.finish_attempt(
+                attempt.id,
+                output=output.result if output is not None else None,
+                error_category=error_category,
+                error_message=error_message[:1000],
+                next_task_status=next_status,
+            )
+            attempts = self.store.get_attempts(task.id)
+            if not attempts_remaining:
+                return False
+
+        return False
 
     def run_ready(self, objective_id: str, max_tasks: int | None = None) -> int:
         self.store.recover_incomplete_tasks(objective_id)
@@ -126,7 +230,11 @@ class SequentialRunner:
                 and self.decomposer is not None
                 and self._depth(task, tasks) < self.max_depth
             ):
-                children = self.decomposer.decompose(task)
+                try:
+                    children = self.decomposer.decompose(task)
+                except Exception:
+                    self.store.set_task_status(task.id, TaskStatus.PENDING)
+                    raise
                 if children:
                     if len(tasks) + len(children) > self.max_tasks:
                         self.store.set_task_status(task.id, TaskStatus.FAILED)
@@ -137,53 +245,10 @@ class SequentialRunner:
                     self.store.add_tasks(objective_id, children)
                     continue
 
-            selected_results = tuple(
-                (dependency_id, result)
-                for dependency_id in task.dependencies
-                if (result := self.store.get_result(dependency_id)) is not None
-            )
-            selected_artifacts = tuple(
-                artifact
-                for dependency_id in task.dependencies
-                for artifact in self.store.get_artifacts(dependency_id)
-            )
-
-            child_results: tuple[tuple[str, str], ...] = ()
-            child_artifacts: tuple[Artifact, ...] = ()
-            if assembling_parent:
-                children = self.store.get_children(task.id)
-                child_results = tuple(
-                    (child.id, result)
-                    for child in children
-                    if (result := self.store.get_result(child.id)) is not None
-                )
-                child_artifacts = tuple(
-                    artifact
-                    for child in children
-                    for artifact in self.store.get_artifacts(child.id)
-                )
-
-            context = WorkerContext(
-                objective_id=objective_id,
-                task=task,
-                input_results=selected_results,
-                input_artifacts=selected_artifacts,
-                child_results=child_results,
-                child_artifacts=child_artifacts,
-            )
-            output = self.worker.execute(context)
-            if any(item.task_id != task.id for item in output.artifacts):
-                self.store.set_task_status(task.id, TaskStatus.FAILED)
-                raise ValueError("Worker artifacts must belong to the executing task")
-
-            self.store.save_result(task.id, output.result, output.artifacts)
-            self.store.set_task_status(task.id, TaskStatus.VERIFYING)
-            verification = self.verifier.verify(task, output)
-            if verification.accepted:
-                self.store.set_task_status(task.id, TaskStatus.COMPLETED)
+            if self._execute_with_retries(objective_id, task, assembling_parent):
                 completed += 1
             else:
-                self.store.set_task_status(task.id, TaskStatus.FAILED)
-                break
+                # A failed task does not prevent independent ready work from running.
+                continue
 
         return completed
