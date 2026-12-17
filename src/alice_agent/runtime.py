@@ -1,4 +1,4 @@
-"""Sequential orchestration with a fresh, explicit context per task."""
+"""Sequential orchestration with fresh contexts and recursive decomposition."""
 
 from __future__ import annotations
 
@@ -16,6 +16,8 @@ class WorkerContext:
     task: Task
     input_results: tuple[tuple[str, str], ...]
     input_artifacts: tuple[Artifact, ...]
+    child_results: tuple[tuple[str, str], ...] = ()
+    child_artifacts: tuple[Artifact, ...] = ()
     conversation: tuple[object, ...] = ()
 
 
@@ -39,65 +41,150 @@ class Verifier(Protocol):
     def verify(self, task: Task, output: TaskOutput) -> Verification: ...
 
 
-class SequentialRunner:
-    """Runs dependency-ready tasks one at a time; SQLite remains authoritative."""
+class Decomposer(Protocol):
+    def decompose(self, task: Task) -> tuple[Task, ...] | None:
+        """Return child tasks, or None when the task should execute directly."""
+        ...
 
-    def __init__(self, store: SQLiteStore, worker: Worker, verifier: Verifier):
+
+class SequentialRunner:
+    """Runs ready work sequentially and assembles decomposed parent tasks."""
+
+    def __init__(
+        self,
+        store: SQLiteStore,
+        worker: Worker,
+        verifier: Verifier,
+        decomposer: Decomposer | None = None,
+        *,
+        max_depth: int = 4,
+        max_tasks: int = 100,
+    ):
+        if max_depth < 0 or max_tasks < 1:
+            raise ValueError("Decomposition limits must be positive")
         self.store = store
         self.worker = worker
         self.verifier = verifier
+        self.decomposer = decomposer
+        self.max_depth = max_depth
+        self.max_tasks = max_tasks
+
+    def _depth(self, task: Task, tasks: list[Task]) -> int:
+        by_id = {item.id: item for item in tasks}
+        depth = 0
+        parent_id = task.parent_id
+        while parent_id is not None:
+            depth += 1
+            parent = by_id.get(parent_id)
+            if parent is None:
+                raise ValueError(f"Unknown parent task: {parent_id}")
+            parent_id = parent.parent_id
+        return depth
 
     def run_ready(self, objective_id: str, max_tasks: int | None = None) -> int:
         self.store.recover_incomplete_tasks(objective_id)
-        tasks = self.store.get_tasks(objective_id)
         completed = 0
 
         while max_tasks is None or completed < max_tasks:
+            tasks = self.store.get_tasks(objective_id)
             statuses = self.store.get_task_statuses(objective_id)
-            next_task = next(
-                (
-                    task for task in tasks
-                    if statuses[task.id] in (TaskStatus.PENDING, TaskStatus.READY)
-                    and all(
+            selected: tuple[Task, bool] | None = None
+
+            # A decomposed parent becomes runnable only after every child passes.
+            for task in tasks:
+                if statuses[task.id] != TaskStatus.NEEDS_DECOMPOSITION:
+                    continue
+                children = self.store.get_children(task.id)
+                if children and all(
+                    statuses[child.id] == TaskStatus.COMPLETED for child in children
+                ):
+                    selected = (task, True)
+                    break
+
+            # Otherwise choose the next dependency-ready leaf task.
+            if selected is None:
+                for task in tasks:
+                    if statuses[task.id] not in (TaskStatus.PENDING, TaskStatus.READY):
+                        continue
+                    if self.store.get_children(task.id):
+                        continue
+                    if all(
                         statuses.get(dep_id) == TaskStatus.COMPLETED
                         for dep_id in task.dependencies
-                    )
-                ),
-                None,
-            )
-            if next_task is None:
+                    ):
+                        selected = (task, False)
+                        break
+
+            if selected is None:
                 break
 
-            self.store.set_task_status(next_task.id, TaskStatus.RUNNING)
+            task, assembling_parent = selected
+            self.store.set_task_status(task.id, TaskStatus.RUNNING)
+
+            if (
+                not assembling_parent
+                and self.decomposer is not None
+                and self._depth(task, tasks) < self.max_depth
+            ):
+                children = self.decomposer.decompose(task)
+                if children:
+                    if len(tasks) + len(children) > self.max_tasks:
+                        self.store.set_task_status(task.id, TaskStatus.FAILED)
+                        raise ValueError("Objective task-count limit exceeded")
+                    if any(child.parent_id != task.id for child in children):
+                        self.store.set_task_status(task.id, TaskStatus.FAILED)
+                        raise ValueError("Every decomposed task must name its parent")
+                    self.store.add_tasks(objective_id, children)
+                    self.store.set_task_status(task.id, TaskStatus.NEEDS_DECOMPOSITION)
+                    continue
+
             selected_results = tuple(
                 (dependency_id, result)
-                for dependency_id in next_task.dependencies
+                for dependency_id in task.dependencies
                 if (result := self.store.get_result(dependency_id)) is not None
             )
             selected_artifacts = tuple(
                 artifact
-                for dependency_id in next_task.dependencies
+                for dependency_id in task.dependencies
                 for artifact in self.store.get_artifacts(dependency_id)
             )
+
+            child_results: tuple[tuple[str, str], ...] = ()
+            child_artifacts: tuple[Artifact, ...] = ()
+            if assembling_parent:
+                children = self.store.get_children(task.id)
+                child_results = tuple(
+                    (child.id, result)
+                    for child in children
+                    if (result := self.store.get_result(child.id)) is not None
+                )
+                child_artifacts = tuple(
+                    artifact
+                    for child in children
+                    for artifact in self.store.get_artifacts(child.id)
+                )
+
             context = WorkerContext(
                 objective_id=objective_id,
-                task=next_task,
+                task=task,
                 input_results=selected_results,
                 input_artifacts=selected_artifacts,
+                child_results=child_results,
+                child_artifacts=child_artifacts,
             )
             output = self.worker.execute(context)
-            if any(item.task_id != next_task.id for item in output.artifacts):
-                self.store.set_task_status(next_task.id, TaskStatus.FAILED)
+            if any(item.task_id != task.id for item in output.artifacts):
+                self.store.set_task_status(task.id, TaskStatus.FAILED)
                 raise ValueError("Worker artifacts must belong to the executing task")
 
-            self.store.save_result(next_task.id, output.result, output.artifacts)
-            self.store.set_task_status(next_task.id, TaskStatus.VERIFYING)
-            verification = self.verifier.verify(next_task, output)
+            self.store.save_result(task.id, output.result, output.artifacts)
+            self.store.set_task_status(task.id, TaskStatus.VERIFYING)
+            verification = self.verifier.verify(task, output)
             if verification.accepted:
-                self.store.set_task_status(next_task.id, TaskStatus.COMPLETED)
+                self.store.set_task_status(task.id, TaskStatus.COMPLETED)
                 completed += 1
             else:
-                self.store.set_task_status(next_task.id, TaskStatus.FAILED)
+                self.store.set_task_status(task.id, TaskStatus.FAILED)
                 break
 
         return completed
