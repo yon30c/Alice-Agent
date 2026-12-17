@@ -1,0 +1,81 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from alice_agent.ollama import OllamaProvider
+from alice_agent.providers import ModelRequest
+
+
+class FakeHTTPResponse:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self.payload
+
+
+class OllamaProviderTests(unittest.TestCase):
+    @patch("alice_agent.ollama.urlopen")
+    def test_sends_single_stateless_generate_request(self, urlopen):
+        urlopen.return_value = FakeHTTPResponse({
+            "model": "test-model",
+            "response": '{"result": "ok"}',
+            "done": True,
+            "eval_count": 12,
+        })
+        provider = OllamaProvider(
+            "test-model",
+            base_url="http://localhost:11434/",
+            timeout=30,
+            options={"temperature": 0, "num_ctx": 8192},
+            keep_alive="5m",
+        )
+        request = ModelRequest("Only this system prompt", "Only this user prompt", "json")
+        response = provider.generate(request)
+
+        self.assertEqual(response.content, '{"result": "ok"}')
+        self.assertEqual(dict(response.metadata)["eval_count"], "12")
+        args, kwargs = urlopen.call_args
+        self.assertEqual(args[0].full_url, "http://localhost:11434/api/generate")
+        self.assertEqual(kwargs["timeout"], 30)
+        payload = json.loads(args[0].data)
+        self.assertEqual(payload["model"], "test-model")
+        self.assertEqual(payload["system"], "Only this system prompt")
+        self.assertEqual(payload["prompt"], "Only this user prompt")
+        self.assertEqual(payload["format"], "json")
+        self.assertFalse(payload["stream"])
+        self.assertNotIn("messages", payload)
+        self.assertNotIn("context", payload)
+
+    @patch("alice_agent.ollama.urlopen")
+    def test_text_request_does_not_force_json_format(self, urlopen):
+        urlopen.return_value = FakeHTTPResponse({"response": "hello"})
+        provider = OllamaProvider("test-model")
+        provider.generate(ModelRequest("system", "prompt"))
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertNotIn("format", payload)
+
+    def test_rejects_invalid_configuration_and_format(self):
+        with self.assertRaises(ValueError):
+            OllamaProvider("")
+        with self.assertRaises(ValueError):
+            OllamaProvider("model", timeout=0)
+        provider = OllamaProvider("model")
+        with self.assertRaises(ValueError):
+            provider.generate(ModelRequest("system", "prompt", "xml"))
+
+    @patch("alice_agent.ollama.urlopen")
+    def test_rejects_malformed_server_response(self, urlopen):
+        urlopen.return_value = FakeHTTPResponse({"done": True})
+        with self.assertRaises(RuntimeError):
+            OllamaProvider("model").generate(ModelRequest("system", "prompt"))
+
+
+if __name__ == "__main__":
+    unittest.main()
