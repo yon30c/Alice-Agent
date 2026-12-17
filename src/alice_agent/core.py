@@ -331,6 +331,14 @@ class SQLiteStore:
             ).fetchall()
             for row in rows:
                 db.execute(
+                    """UPDATE execution_attempts
+                    SET status = 'failed', error_category = 'interrupted',
+                        error_message = 'Process stopped before the attempt finished',
+                        finished_at = CURRENT_TIMESTAMP
+                    WHERE task_id = ? AND status = 'running'""",
+                    (row["id"],),
+                )
+                db.execute(
                     "UPDATE tasks SET status = ? WHERE id = ?",
                     (TaskStatus.PENDING.value, row["id"]),
                 )
@@ -376,6 +384,7 @@ class SQLiteStore:
         output: str | None = None,
         error_category: str | None = None,
         error_message: str | None = None,
+        next_task_status: TaskStatus | None = None,
     ) -> None:
         """Finish an attempt once, retaining its output or concise failure."""
         status = "succeeded" if error_category is None else "failed"
@@ -402,6 +411,15 @@ class SQLiteStore:
                 {"attempt_id": attempt_id, "status": status,
                  "error_category": error_category},
             )
+            if next_task_status is not None:
+                db.execute(
+                    "UPDATE tasks SET status = ? WHERE id = ?",
+                    (next_task_status.value, row["task_id"]),
+                )
+                self._event(
+                    db, row["objective_id"], row["task_id"],
+                    "task_status_changed", {"status": next_task_status.value},
+                )
 
     def get_attempts(self, task_id: str) -> list[ExecutionAttempt]:
         with self._connect() as db:
