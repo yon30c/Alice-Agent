@@ -1,0 +1,103 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
+from alice_agent.runtime import (
+    SequentialRunner, TaskOutput, Verification, WorkerContext,
+)
+
+
+class FlakyWorker:
+    def __init__(self):
+        self.calls = []
+
+    def execute(self, context: WorkerContext) -> TaskOutput:
+        self.calls.append(context)
+        if len(self.calls) == 1:
+            raise RuntimeError("temporary model timeout")
+        return TaskOutput("Finished after retry")
+
+
+class AlwaysAccept:
+    def verify(self, task, output):
+        return Verification(True, "accepted")
+
+
+class AlwaysReject:
+    def verify(self, task, output):
+        return Verification(False, "missing required evidence")
+
+
+class SimpleWorker:
+    def execute(self, context):
+        return TaskOutput("Attempted output")
+
+
+class AttemptLifecycleTests(unittest.TestCase):
+    def make_store(self, directory):
+        store = SQLiteStore(Path(directory) / "agent.db")
+        objective = Objective("Complete task", "Retry safely")
+        task = Task(objective.id, "Work", "Perform work", ("Evidence exists",))
+        store.create_objective(objective, [task])
+        return store, objective, task
+
+    def test_transient_worker_error_retries_with_fresh_context_and_failure_note(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, objective, task = self.make_store(directory)
+            worker = FlakyWorker()
+            runner = SequentialRunner(
+                store, worker, AlwaysAccept(), max_attempts=2
+            )
+
+            self.assertEqual(runner.run_ready(objective.id), 1)
+            attempts = store.get_attempts(task.id)
+            self.assertEqual([item.status for item in attempts], ["failed", "succeeded"])
+            self.assertEqual(attempts[0].error_category, "RuntimeError")
+            self.assertIn("temporary model timeout", attempts[0].error_message)
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[task.id],
+                TaskStatus.COMPLETED,
+            )
+            self.assertEqual(len(worker.calls), 2)
+            self.assertEqual(worker.calls[0].conversation, ())
+            self.assertEqual(worker.calls[1].conversation, ())
+            self.assertIn("temporary model timeout", worker.calls[1].previous_failures[0])
+
+    def test_verification_rejection_exhausts_attempt_budget(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, objective, task = self.make_store(directory)
+            runner = SequentialRunner(
+                store, SimpleWorker(), AlwaysReject(), max_attempts=2
+            )
+
+            self.assertEqual(runner.run_ready(objective.id), 0)
+            attempts = store.get_attempts(task.id)
+            self.assertEqual(len(attempts), 2)
+            self.assertTrue(all(item.status == "failed" for item in attempts))
+            self.assertTrue(all(item.error_category == "verification" for item in attempts))
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[task.id],
+                TaskStatus.FAILED,
+            )
+
+    def test_interrupted_running_attempt_is_closed_during_recovery(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, objective, task = self.make_store(directory)
+            store.set_task_status(task.id, TaskStatus.RUNNING)
+            started = store.start_attempt(task.id)
+
+            self.assertEqual(store.recover_incomplete_tasks(objective.id), 1)
+            attempt = store.get_attempts(task.id)[0]
+            self.assertEqual(attempt.id, started.id)
+            self.assertEqual(attempt.status, "failed")
+            self.assertEqual(attempt.error_category, "interrupted")
+            self.assertIsNotNone(attempt.finished_at)
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[task.id],
+                TaskStatus.PENDING,
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
