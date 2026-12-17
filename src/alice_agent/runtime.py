@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 from typing import Protocol
 
 from .core import Artifact, SQLiteStore, Task, TaskStatus
@@ -61,9 +62,13 @@ class SequentialRunner:
         max_depth: int = 4,
         max_tasks: int = 100,
         max_attempts: int = 2,
+        max_planning_attempts: int | None = None,
+        retry_backoff_seconds: float = 0.0,
     ):
-        if max_depth < 0 or max_tasks < 1 or max_attempts < 1:
-            raise ValueError("Limits must be positive (depth may be zero)")
+        planning_limit = max_attempts if max_planning_attempts is None else max_planning_attempts
+        if (max_depth < 0 or max_tasks < 1 or max_attempts < 1
+                or planning_limit < 1 or retry_backoff_seconds < 0):
+            raise ValueError("Limits must be positive (depth and backoff may be zero)")
         self.store = store
         self.worker = worker
         self.verifier = verifier
@@ -71,6 +76,8 @@ class SequentialRunner:
         self.max_depth = max_depth
         self.max_tasks = max_tasks
         self.max_attempts = max_attempts
+        self.max_planning_attempts = planning_limit
+        self.retry_backoff_seconds = retry_backoff_seconds
 
     def _depth(self, task: Task, tasks: list[Task]) -> int:
         by_id = {item.id: item for item in tasks}
@@ -186,6 +193,37 @@ class SequentialRunner:
 
         return False
 
+    def _decompose_with_retries(self, task: Task) -> tuple[Task, ...] | None:
+        """Retry planner calls with fresh requests and durable failure feedback."""
+        failures: list[str] = []
+        for number in range(1, self.max_planning_attempts + 1):
+            try:
+                feedback_method = getattr(self.decomposer, "decompose_with_feedback", None)
+                if callable(feedback_method):
+                    children = feedback_method(task, tuple(failures))
+                else:
+                    children = self.decomposer.decompose(task)
+                self.store.record_task_event(
+                    task.id, "planning_attempt_succeeded",
+                    {"attempt": number, "child_count": len(children or ())},
+                )
+                return children
+            except Exception as exc:
+                category = type(exc).__name__
+                message = str(exc).strip() or category
+                failure = f"Attempt {number} ({category}): {message[:500]}"
+                failures.append(failure)
+                self.store.record_task_event(
+                    task.id, "planning_attempt_failed",
+                    {"attempt": number, "error_category": category,
+                     "error_message": message[:1000]},
+                )
+                if number < self.max_planning_attempts and self.retry_backoff_seconds:
+                    time.sleep(self.retry_backoff_seconds * (2 ** (number - 1)))
+        raise RuntimeError(
+            f"Planner exhausted {self.max_planning_attempts} attempts: {failures[-1]}"
+        )
+
     def run_ready(self, objective_id: str, max_tasks: int | None = None) -> int:
         self.store.recover_incomplete_tasks(objective_id)
         completed = 0
@@ -232,10 +270,10 @@ class SequentialRunner:
                 and self._depth(task, tasks) < self.max_depth
             ):
                 try:
-                    children = self.decomposer.decompose(task)
+                    children = self._decompose_with_retries(task)
                 except Exception:
-                    self.store.set_task_status(task.id, TaskStatus.PENDING)
-                    raise
+                    self.store.set_task_status(task.id, TaskStatus.FAILED)
+                    continue
                 if children:
                     if len(tasks) + len(children) > self.max_tasks:
                         self.store.set_task_status(task.id, TaskStatus.FAILED)
