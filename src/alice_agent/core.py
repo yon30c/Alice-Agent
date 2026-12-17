@@ -72,6 +72,24 @@ def validate_task_graph(tasks: Iterable[Task]) -> None:
         if task.parent_id is not None and task.parent_id not in by_id:
             raise ValueError(f"Task {task.id} has unknown parent {task.parent_id}")
 
+    parent_visiting: set[str] = set()
+    parent_visited: set[str] = set()
+
+    def visit_parent(task_id: str) -> None:
+        if task_id in parent_visiting:
+            raise ValueError("Task hierarchy contains a parent cycle")
+        if task_id in parent_visited:
+            return
+        parent_visiting.add(task_id)
+        parent_id = by_id[task_id].parent_id
+        if parent_id is not None:
+            visit_parent(parent_id)
+        parent_visiting.remove(task_id)
+        parent_visited.add(task_id)
+
+    for task_id in by_id:
+        visit_parent(task_id)
+
     visiting: set[str] = set()
     visited: set[str] = set()
 
@@ -119,7 +137,7 @@ class SQLiteStore:
                 CREATE TABLE IF NOT EXISTS tasks (
                     id TEXT PRIMARY KEY,
                     objective_id TEXT NOT NULL REFERENCES objectives(id),
-                    parent_id TEXT REFERENCES tasks(id),
+                    parent_id TEXT REFERENCES tasks(id) DEFERRABLE INITIALLY DEFERRED,
                     title TEXT NOT NULL,
                     description TEXT NOT NULL,
                     acceptance_criteria TEXT NOT NULL,
@@ -199,6 +217,25 @@ class SQLiteStore:
                 (objective_id,),
             ).fetchall()
         return {row["id"]: TaskStatus(row["status"]) for row in rows}
+
+    def recover_incomplete_tasks(self, objective_id: str) -> int:
+        """Return interrupted in-flight tasks to pending for fresh-context retry."""
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT id FROM tasks
+                WHERE objective_id = ? AND status IN (?, ?)""",
+                (objective_id, TaskStatus.RUNNING.value, TaskStatus.VERIFYING.value),
+            ).fetchall()
+            for row in rows:
+                db.execute(
+                    "UPDATE tasks SET status = ? WHERE id = ?",
+                    (TaskStatus.PENDING.value, row["id"]),
+                )
+                self._event(
+                    db, objective_id, row["id"], "task_recovered",
+                    {"status": TaskStatus.PENDING.value},
+                )
+        return len(rows)
 
     def set_task_status(self, task_id: str, status: TaskStatus) -> None:
         with self._connect() as db:
