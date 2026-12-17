@@ -525,6 +525,18 @@ class SQLiteStore:
             for row in rows
         ]
 
+    def record_task_event(
+        self, task_id: str, event_type: str, payload: dict[str, object]
+    ) -> None:
+        """Persist a task-scoped lifecycle event."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT objective_id FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            self._event(db, row["objective_id"], task_id, event_type, payload)
+
     def _event(
         self, db: sqlite3.Connection, objective_id: str, task_id: str | None,
         event_type: str, payload: dict[str, object],
