@@ -1,0 +1,141 @@
+# Execution Model
+
+Status: proposed contract for the first standalone runtime.
+
+This document makes the task lifecycle explicit. It is intentionally narrower than a full agent framework.
+
+## 1. Unit of isolation
+
+A **task execution** is one bounded worker run with a newly created model conversation.
+
+The worker may perform a short tool-use loop inside that run when needed. It must not inherit messages from another task execution. When the run ends, its model context is discarded. If the task cannot safely finish within its configured budget, it returns `needs_decomposition` or `blocked`; the orchestrator creates a new planning invocation and smaller child tasks.
+
+A retry is also a new execution with a fresh context. It receives the task definition, relevant persisted artifacts, and a concise failure record—not the previous attempt's conversation.
+
+Planner, worker, and verifier calls are separate fresh-context invocations too.
+
+## 2. Durable records
+
+The first implementation needs only these logical records:
+
+### Objective
+- `id`
+- `goal`
+- `constraints`
+- `status`
+- `created_at`, `updated_at`
+
+### Task
+- `id`, `objective_id`, optional `parent_task_id`
+- `title`, `instruction`, `acceptance_criteria`
+- `status`
+- `dependencies` (task IDs)
+- `input_artifact_ids`, `output_artifact_ids`
+- `depth`, `attempt_count`
+- `created_at`, `updated_at`
+
+### Execution attempt
+- `id`, `task_id`
+- `role` (planner, worker, verifier, synthesizer)
+- `status`
+- `started_at`, `finished_at`
+- `budget` and measured usage when available
+- `error_category` and a safe, concise error description
+
+Do not persist hidden chain-of-thought. Persist decisions that affect execution, tool/action records, results, and evidence.
+
+### Artifact
+- `id`, `objective_id`, optional `task_id`
+- `kind`, `content` or storage reference
+- `metadata`, `created_at`
+- optional source/evidence references
+
+### Event
+Append-only record of meaningful state changes and actions:
+- `id`, `objective_id`, optional `task_id`, optional `attempt_id`
+- `event_type`, `payload`, `created_at`
+
+Events explain what the runtime did. Current task/objective records provide the efficient current state. Events are not a substitute for artifacts.
+
+## 3. State machines
+
+### Objective states
+- `pending`
+- `running`
+- `paused`
+- `completed`
+- `failed`
+- `cancelled`
+
+### Task states
+- `pending`: created but not ready or not yet scheduled.
+- `ready`: dependencies are satisfied.
+- `running`: an attempt is active.
+- `needs_decomposition`: task is too broad or exceeds its safe budget.
+- `blocked`: cannot proceed without missing input, permission, or user decision.
+- `verifying`: worker output is awaiting acceptance checks.
+- `completed`: acceptance criteria passed and outputs are persisted.
+- `failed`: bounded recovery was exhausted or the task is unrecoverable.
+- `cancelled`: explicitly cancelled.
+
+Only the orchestrator performs state transitions. Model responses are proposals that must be validated.
+
+## 4. Lifecycle
+
+1. Persist the objective before calling a model.
+2. Invoke the planner with a fresh context and the objective's goal/constraints.
+3. Validate and persist the proposed task graph. Reject malformed graphs, unknown dependencies, cycles, and limit violations.
+4. Mark tasks ready only when all dependencies are completed and required artifacts exist.
+5. Select one ready task (sequential execution in the first milestone).
+6. Build a fresh worker context from the task definition, global constraints, tool permissions, and explicitly selected artifacts.
+7. Execute within task-specific time/token/tool budgets.
+8. Validate the worker result and persist its artifacts and events before changing task state.
+9. If complete, send the output through verification. If too large, decompose it. If blocked, pause or request intervention. If failed, apply bounded recovery.
+10. Continue until all required leaf tasks are completed.
+11. Invoke final synthesis with a fresh context and only the objective plus selected completed artifacts.
+12. Verify and persist the final deliverable, then mark the objective completed.
+
+## 5. Dependency and artifact passing
+
+A task must explicitly declare which upstream artifacts it needs. The Context Builder must not automatically include all outputs from the objective.
+
+Artifact references should include enough metadata to select and validate the right version. Large artifacts should be read selectively or passed by reference with a task-specific excerpt, not copied wholesale into every prompt.
+
+A task may run only when its declared dependencies are complete. Independent ready tasks may later run concurrently, but the initial runtime remains sequential to keep recovery and correctness simple.
+
+## 6. Recursive decomposition rules
+
+A task may be decomposed when:
+- its scope cannot fit within the configured execution budget;
+- it contains separable deliverables;
+- it requires multiple independent research or action tracks;
+- the worker cannot make safe progress without splitting the work.
+
+Every child task must have a bounded deliverable and acceptance criteria. The parent is not completed by the planner merely creating children. It becomes eligible for completion only after all required children are completed, their outputs are available, and the parent-level result is assembled and verified.
+
+Reject decomposition that creates empty tasks, duplicate work without justification, dependency cycles, or depth/task-count limit violations.
+
+## 7. Recovery semantics
+
+- A process restart must not erase objective, task, artifact, or event records.
+- A task left in `running` without a live attempt is reconciled as interrupted.
+- Recovery starts a new attempt with a fresh context.
+- A previous attempt's persisted artifacts may be reused only if they were fully written and validated.
+- Retries are bounded and use backoff for repeated transient failures.
+- Repeating the same failed action without changing inputs or strategy is not considered recovery.
+- Uncertain side effects must be checked before retrying non-idempotent actions.
+
+## 8. First milestone acceptance criteria
+
+The first end-to-end proof is successful only when a standalone test can demonstrate:
+
+1. A parent objective is split into at least two dependent/independent tasks.
+2. Each worker invocation starts with no prior conversation messages.
+3. A downstream worker receives a selected upstream artifact but not the upstream worker transcript.
+4. Each task result is persisted before its execution context is discarded.
+5. The orchestrator rejects a worker's unsupported claim of completion when acceptance criteria fail.
+6. An oversized task can be split into child tasks and later assembled.
+7. An interrupted task can resume in a fresh attempt using persisted state.
+8. The final objective is completed only after the final deliverable is verified.
+
+The proof should use a deterministic fake model and fake tools first. A real local model adapter comes after the orchestration lifecycle is proven.
