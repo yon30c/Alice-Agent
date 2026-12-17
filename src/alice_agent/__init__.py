@@ -8,6 +8,7 @@ from .core import (
     TaskStatus,
     validate_task_graph,
 )
+from .ollama import OllamaProvider
 from .providers import ModelProvider, ModelRequest, ModelResponse
 
 __all__ = [
@@ -16,6 +17,7 @@ __all__ = [
     "ModelRequest",
     "ModelResponse",
     "Objective",
+    "OllamaProvider",
     "SQLiteStore",
     "Task",
     "TaskStatus",
