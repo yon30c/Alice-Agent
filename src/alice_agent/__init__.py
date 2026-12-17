@@ -2,6 +2,7 @@
 
 from .core import (
     Artifact,
+    ExecutionAttempt,
     Objective,
     SQLiteStore,
     Task,
@@ -13,6 +14,7 @@ from .providers import ModelProvider, ModelRequest, ModelResponse
 
 __all__ = [
     "Artifact",
+    "ExecutionAttempt",
     "ModelProvider",
     "ModelRequest",
     "ModelResponse",
