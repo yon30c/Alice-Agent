@@ -1,16 +1,14 @@
 # Implementation Plan
 
-Status: initial runtime and stateless model-role adapters implemented; real model integration pending.
+Status: initial runtime, stateless model roles, and Ollama adapter implemented; live-model acceptance run pending.
 
 ## 1. Runtime choices
 
-- **Language:** Python 3.11+. It fits the existing Alice environment and has a mature ecosystem for model and tool integrations, while Alice Agent remains independently installable.
-- **Persistence:** SQLite for the first standalone milestone. It is built into Python, requires no server, and is sufficient to prove durable objectives, task graphs, artifacts, and events.
-- **Model integration:** a stateless provider protocol accepts one explicit request and returns one response. A deterministic fake provider supports development and isolation tests; Ollama will be the first real adapter.
+- **Language:** Python 3.11+. Alice Agent remains independently installable.
+- **Persistence:** SQLite for the first standalone milestone.
+- **Model integration:** stateless provider protocol. Each generation sends one explicit request. The fake provider supports deterministic tests; the Ollama adapter uses the standard-library HTTP client and the `/api/generate` endpoint.
 - **Tool integration:** define a small tool protocol and deterministic fake tools before adding real tools with explicit schemas and permissions.
-- **Dependencies:** keep the runtime standard-library-first. Add packages only when a concrete requirement justifies them.
-
-These choices do not make Alice Agent dependent on Alice, PostgreSQL, Ollama, or a particular model.
+- **Dependencies:** standard-library-first; no runtime dependencies are currently required.
 
 ## 2. Build order
 
@@ -30,16 +28,19 @@ These choices do not make Alice Agent dependent on Alice, PostgreSQL, Ollama, or
 - [ ] Add bounded retries and explicit attempt tracking.
 - [ ] Expand interruption/recovery acceptance scenarios.
 
-### Stage 3 — End-to-end proof
+### Stage 3 — Ollama adapter
+- [x] Implement Ollama `/api/generate` adapter with no chat history.
+- [x] Configure model, base URL, timeout, generation options, and keep-alive.
+- [x] Support JSON response mode for structured model roles.
+- [x] Add mocked HTTP tests for request shape and response validation.
+- [ ] Run a live smoke test against the intended local Ollama instance.
+- [ ] Exercise planner → worker → verifier with the real model.
+
+### Stage 4 — End-to-end proof
 - [ ] Run the complete acceptance suite in docs/execution-model.md.
 - [ ] Simulate interruption between task completion and downstream execution.
 - [ ] Confirm artifacts survive restart and only selected artifacts enter downstream contexts.
-- [ ] Exercise the complete planner → worker → verifier lifecycle with the fake provider.
-
-### Stage 4 — First real model adapter
-- [ ] Add Ollama behind the provider interface.
-- [ ] Keep model names, endpoints, budgets, and timeouts configurable.
-- [ ] Preserve the same orchestration and context-isolation behavior as the fake provider.
+- [ ] Exercise the complete lifecycle with both fake and real providers.
 
 ### Stage 5 — Useful capabilities
 - [ ] Add research tools and source/evidence artifacts.
@@ -48,6 +49,6 @@ These choices do not make Alice Agent dependent on Alice, PostgreSQL, Ollama, or
 
 ## 3. Explicit non-goals for the first code milestone
 
-Do not add a web UI, Telegram integration, Alice integration, multi-agent collaboration, vector memory, PostgreSQL, parallel scheduling, or a plugin marketplace in the first milestone.
+Do not add a web UI, Telegram integration, Alice integration, multi-agent collaboration, vector memory, PostgreSQL, parallel scheduling, or a plugin marketplace.
 
 The first milestone is a reliable task engine, not a feature-complete assistant.
