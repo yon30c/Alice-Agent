@@ -117,9 +117,11 @@ Reject decomposition that creates empty tasks, duplicate work without justificat
 
 ## 7. Current runtime coverage
 
-The initial Python runtime now implements SQLite-backed objectives and tasks, graph validation, task lifecycle transitions, event records, result/artifact persistence, and a sequential runner. The runner supports an injected decomposer, recursively inserts child tasks within configured depth/task-count limits, and assembles a parent only after all children are verified. Parent insertion and its `needs_decomposition` state are committed atomically.
+The Python runtime implements SQLite-backed objectives and tasks, graph validation, task lifecycle transitions, event records, result/artifact persistence, and a sequential runner. The runner supports an injected decomposer, recursively inserts child tasks within configured depth/task-count limits, and assembles a parent only after all children are verified. Parent insertion and its `needs_decomposition` state are committed atomically.
 
-Each worker call receives a newly constructed context with an empty conversation field. Dependency results/artifacts and completed child outputs are passed explicitly. The runtime does not yet include a real model adapter, model-driven decomposition prompt, execution-attempt records, bounded retries, final objective synthesis/status, or real tools.
+Each worker invocation receives a newly constructed context with an empty conversation field. Dependency results/artifacts and completed child outputs are passed explicitly. The stateless provider contract has a fake provider and an Ollama `/api/generate` adapter. Model-backed decomposer, worker, and verifier roles issue independent calls.
+
+Worker/verifier execution attempts are persisted with monotonically increasing per-task numbers, status, output, concise error category/message, and timestamps. The runner bounds attempts with `max_attempts` (default 2). Every retry starts a new worker context and receives only concise failure records from earlier attempts. Verification rejection is treated as a failed attempt. On restart, unfinished running attempts are marked `interrupted` and their tasks return to `pending`. Planner/decomposer retries and backoff are not implemented yet.
 
 ## 8. Recovery semantics
 
