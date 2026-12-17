@@ -8,9 +8,13 @@ from .core import (
     TaskStatus,
     validate_task_graph,
 )
+from .providers import ModelProvider, ModelRequest, ModelResponse
 
 __all__ = [
     "Artifact",
+    "ModelProvider",
+    "ModelRequest",
+    "ModelResponse",
     "Objective",
     "SQLiteStore",
     "Task",
