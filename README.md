@@ -42,9 +42,12 @@ The first runtime foundation is in place:
 - Parent assembly only after all child tasks are verified.
 - A stateless model-provider contract: each generation receives one explicit request and no implicit conversation history.
 - A deterministic fake provider that records requests for isolation tests.
+- Durable execution-attempt records, including attempt number, status, output, failure category, concise error, and timestamps.
+- Bounded worker/verifier retries with a fresh context per attempt and only concise prior failure notes carried forward.
+- Interrupted in-flight attempts are marked interrupted during recovery and the task is returned to pending.
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 
-The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real tool execution, bounded retries, and stronger end-to-end recovery scenarios remain future work. No integration with Alice has started.
+The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real tool execution, planner retry policy, backoff, and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
 
 ## Development
 
