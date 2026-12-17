@@ -43,6 +43,8 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(len(worker.contexts), 2)
             self.assertEqual(worker.contexts[0].conversation, ())
             self.assertEqual(worker.contexts[1].conversation, ())
+            self.assertEqual(worker.contexts[1].input_results, ((first.id, "Prepared"),))
+            self.assertEqual(worker.contexts[0].input_results, ())
             self.assertEqual(worker.contexts[0].input_artifacts, ())
             self.assertEqual(
                 [item.content for item in worker.contexts[1].input_artifacts],
