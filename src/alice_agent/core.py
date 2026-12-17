@@ -287,6 +287,8 @@ class SQLiteStore:
                 raise ValueError("Artifact task_id must match the result task")
             db.execute("UPDATE tasks SET result = ? WHERE id = ?",
                        (result, task_id))
+            # A recovered attempt replaces the previous attempt's outputs.
+            db.execute("DELETE FROM artifacts WHERE task_id = ?", (task_id,))
             for item in artifact_list:
                 db.execute(
                     """INSERT INTO artifacts
