@@ -28,8 +28,27 @@ Both capabilities use the same task orchestration and execution engine.
 7. Interrupted work resumes from persisted state, not from a reconstructed conversation.
 8. The orchestration layer enforces limits and state transitions; model output alone cannot mark work complete.
 
-## Project status
+## Current implementation
 
-The project is in its architecture-definition phase. No runtime implementation or integration with Alice has started.
+The first runtime foundation is now in place:
 
-See [Architecture](docs/architecture.md) for the initial design.
+- Python package with no runtime dependencies.
+- SQLite persistence for objectives, task graphs, artifacts, and lifecycle events.
+- Dependency and parent-hierarchy validation, including cycle detection.
+- Enforced task-state transitions and recovery of interrupted in-flight tasks.
+- Sequential execution of dependency-ready tasks.
+- A worker context is constructed from the task and its dependency artifacts only; its conversation starts empty.
+- A verifier must accept a result before the task is marked completed.
+
+The current runner is intentionally small. Recursive model-driven decomposition, bounded retries, real model providers, and real tools are the next implementation steps. No integration with Alice has started.
+
+## Development
+
+Install in editable mode and run the standard-library test suite:
+
+```bash
+python -m pip install -e .
+python -m unittest discover -s tests -v
+```
+
+See [Architecture](docs/architecture.md) and [Execution Model](docs/execution-model.md) for the design contracts.
