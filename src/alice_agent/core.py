@@ -210,6 +210,68 @@ class SQLiteStore:
             for row in rows
         ]
 
+    def add_tasks(self, objective_id: str, tasks: Iterable[Task]) -> None:
+        """Atomically append tasks after validating the complete objective graph."""
+        additions = list(tasks)
+        if not additions:
+            raise ValueError("At least one child task is required")
+        if any(task.objective_id != objective_id for task in additions):
+            raise ValueError("Every added task must belong to the objective")
+
+        with self._connect() as db:
+            objective = db.execute(
+                "SELECT id FROM objectives WHERE id = ?", (objective_id,)
+            ).fetchone()
+            if objective is None:
+                raise KeyError(objective_id)
+            existing_rows = db.execute(
+                "SELECT * FROM tasks WHERE objective_id = ?", (objective_id,)
+            ).fetchall()
+            existing = [
+                Task(
+                    id=row["id"], objective_id=row["objective_id"],
+                    parent_id=row["parent_id"], title=row["title"],
+                    description=row["description"],
+                    acceptance_criteria=tuple(json.loads(row["acceptance_criteria"])),
+                    dependencies=tuple(json.loads(row["dependencies"])),
+                )
+                for row in existing_rows
+            ]
+            validate_task_graph(existing + additions)
+            for task in additions:
+                db.execute(
+                    """INSERT INTO tasks
+                    (id, objective_id, parent_id, title, description,
+                     acceptance_criteria, dependencies)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        task.id, task.objective_id, task.parent_id, task.title,
+                        task.description, json.dumps(task.acceptance_criteria),
+                        json.dumps(task.dependencies),
+                    ),
+                )
+            self._event(
+                db, objective_id, None, "tasks_decomposed",
+                {"task_ids": [task.id for task in additions]},
+            )
+
+    def get_children(self, parent_id: str) -> list[Task]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE parent_id = ? ORDER BY rowid",
+                (parent_id,),
+            ).fetchall()
+        return [
+            Task(
+                id=row["id"], objective_id=row["objective_id"],
+                parent_id=row["parent_id"], title=row["title"],
+                description=row["description"],
+                acceptance_criteria=tuple(json.loads(row["acceptance_criteria"])),
+                dependencies=tuple(json.loads(row["dependencies"])),
+            )
+            for row in rows
+        ]
+
     def get_task_statuses(self, objective_id: str) -> dict[str, TaskStatus]:
         with self._connect() as db:
             rows = db.execute(
