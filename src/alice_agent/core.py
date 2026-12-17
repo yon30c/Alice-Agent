@@ -54,6 +54,19 @@ class Artifact:
     id: str = field(default_factory=lambda: str(uuid4()))
 
 
+@dataclass(frozen=True)
+class ExecutionAttempt:
+    id: str
+    task_id: str
+    number: int
+    status: str
+    output: str | None
+    error_category: str | None
+    error_message: str | None
+    started_at: str
+    finished_at: str | None
+
+
 def validate_task_graph(tasks: Iterable[Task]) -> None:
     """Reject duplicate IDs, missing dependencies, self-links, and cycles."""
     items = list(tasks)
@@ -153,6 +166,18 @@ class SQLiteStore:
                     media_type TEXT NOT NULL,
                     content TEXT NOT NULL,
                     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS execution_attempts (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES tasks(id),
+                    number INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    output TEXT,
+                    error_category TEXT,
+                    error_message TEXT,
+                    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    finished_at TEXT,
+                    UNIQUE(task_id, number)
                 );
                 CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY,
@@ -314,6 +339,87 @@ class SQLiteStore:
                     {"status": TaskStatus.PENDING.value},
                 )
         return len(rows)
+
+    def start_attempt(self, task_id: str) -> ExecutionAttempt:
+        """Persist a new attempt for a task already marked running."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT objective_id, status FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if row["status"] != TaskStatus.RUNNING.value:
+                raise ValueError("An attempt can start only for a running task")
+            number = db.execute(
+                "SELECT COALESCE(MAX(number), 0) + 1 FROM execution_attempts WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()[0]
+            attempt_id = str(uuid4())
+            db.execute(
+                """INSERT INTO execution_attempts (id, task_id, number, status)
+                VALUES (?, ?, ?, 'running')""",
+                (attempt_id, task_id, number),
+            )
+            self._event(
+                db, row["objective_id"], task_id, "attempt_started",
+                {"attempt_id": attempt_id, "number": number},
+            )
+            result = db.execute(
+                "SELECT * FROM execution_attempts WHERE id = ?", (attempt_id,)
+            ).fetchone()
+        return self._attempt_from_row(result)
+
+    def finish_attempt(
+        self,
+        attempt_id: str,
+        *,
+        output: str | None = None,
+        error_category: str | None = None,
+        error_message: str | None = None,
+    ) -> None:
+        """Finish an attempt once, retaining its output or concise failure."""
+        status = "succeeded" if error_category is None else "failed"
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT a.task_id, a.status, t.objective_id
+                FROM execution_attempts a JOIN tasks t ON t.id = a.task_id
+                WHERE a.id = ?""",
+                (attempt_id,),
+            ).fetchone()
+            if row is None:
+                raise KeyError(attempt_id)
+            if row["status"] != "running":
+                raise ValueError("Execution attempt is already finished")
+            db.execute(
+                """UPDATE execution_attempts
+                SET status = ?, output = ?, error_category = ?, error_message = ?,
+                    finished_at = CURRENT_TIMESTAMP
+                WHERE id = ?""",
+                (status, output, error_category, error_message, attempt_id),
+            )
+            self._event(
+                db, row["objective_id"], row["task_id"], "attempt_finished",
+                {"attempt_id": attempt_id, "status": status,
+                 "error_category": error_category},
+            )
+
+    def get_attempts(self, task_id: str) -> list[ExecutionAttempt]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM execution_attempts WHERE task_id = ? ORDER BY number",
+                (task_id,),
+            ).fetchall()
+        return [self._attempt_from_row(row) for row in rows]
+
+    @staticmethod
+    def _attempt_from_row(row: sqlite3.Row) -> ExecutionAttempt:
+        return ExecutionAttempt(
+            id=row["id"], task_id=row["task_id"], number=row["number"],
+            status=row["status"], output=row["output"],
+            error_category=row["error_category"],
+            error_message=row["error_message"],
+            started_at=row["started_at"], finished_at=row["finished_at"],
+        )
 
     def set_task_status(self, task_id: str, status: TaskStatus) -> None:
         allowed = {
