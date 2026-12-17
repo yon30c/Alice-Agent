@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol, Sequence
+from typing import Protocol
 
 from .core import Artifact, SQLiteStore, Task, TaskStatus
 
@@ -14,6 +14,7 @@ class WorkerContext:
 
     objective_id: str
     task: Task
+    input_results: tuple[tuple[str, str], ...]
     input_artifacts: tuple[Artifact, ...]
     conversation: tuple[object, ...] = ()
 
@@ -49,7 +50,6 @@ class SequentialRunner:
     def run_ready(self, objective_id: str, max_tasks: int | None = None) -> int:
         self.store.recover_incomplete_tasks(objective_id)
         tasks = self.store.get_tasks(objective_id)
-        statuses = self.store.get_task_statuses(objective_id)
         completed = 0
 
         while max_tasks is None or completed < max_tasks:
@@ -69,6 +69,11 @@ class SequentialRunner:
                 break
 
             self.store.set_task_status(next_task.id, TaskStatus.RUNNING)
+            selected_results = tuple(
+                (dependency_id, result)
+                for dependency_id in next_task.dependencies
+                if (result := self.store.get_result(dependency_id)) is not None
+            )
             selected_artifacts = tuple(
                 artifact
                 for dependency_id in next_task.dependencies
@@ -77,6 +82,7 @@ class SequentialRunner:
             context = WorkerContext(
                 objective_id=objective_id,
                 task=next_task,
+                input_results=selected_results,
                 input_artifacts=selected_artifacts,
             )
             output = self.worker.execute(context)
