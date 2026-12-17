@@ -44,7 +44,7 @@ The first runtime foundation is in place:
 - A deterministic fake provider that records requests for isolation tests.
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 
-The provider contract is ready for a real adapter, but Ollama is not connected yet. Real tool execution, bounded retries, and stronger end-to-end recovery scenarios remain future work. No integration with Alice has started.
+The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real tool execution, bounded retries, and stronger end-to-end recovery scenarios remain future work. No integration with Alice has started.
 
 ## Development
 
