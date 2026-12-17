@@ -29,6 +29,17 @@ class AlwaysReject:
         return Verification(False, "missing required evidence")
 
 
+class FlakyDecomposer:
+    def __init__(self):
+        self.feedback = []
+
+    def decompose_with_feedback(self, task, previous_failures):
+        self.feedback.append(previous_failures)
+        if len(self.feedback) == 1:
+            raise RuntimeError("temporary planner timeout")
+        return None
+
+
 class SimpleWorker:
     def execute(self, context):
         return TaskOutput("Attempted output")
@@ -79,6 +90,32 @@ class AttemptLifecycleTests(unittest.TestCase):
             self.assertEqual(
                 store.get_task_statuses(objective.id)[task.id],
                 TaskStatus.FAILED,
+            )
+
+    def test_planner_retries_with_durable_failure_feedback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, objective, task = self.make_store(directory)
+            decomposer = FlakyDecomposer()
+            runner = SequentialRunner(
+                store, SimpleWorker(), AlwaysAccept(), decomposer,
+                max_planning_attempts=2,
+            )
+
+            self.assertEqual(runner.run_ready(objective.id), 1)
+            self.assertEqual(decomposer.feedback, [(), (
+                "Attempt 1 (RuntimeError): temporary planner timeout",
+            )])
+            with store._connect() as db:
+                events = db.execute(
+                    "SELECT event_type, payload FROM events WHERE task_id = ? "
+                    "ORDER BY created_at, rowid", (task.id,)
+                ).fetchall()
+            event_types = [row["event_type"] for row in events]
+            self.assertIn("planning_attempt_failed", event_types)
+            self.assertIn("planning_attempt_succeeded", event_types)
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[task.id],
+                TaskStatus.COMPLETED,
             )
 
     def test_interrupted_running_attempt_is_closed_during_recovery(self):
