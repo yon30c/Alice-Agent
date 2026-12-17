@@ -182,6 +182,7 @@ class SequentialRunner:
             attempts = self.store.get_attempts(task.id)
             if not attempts_remaining:
                 return False
+            self.store.set_task_status(task.id, TaskStatus.RUNNING)
 
         return False
 
