@@ -25,13 +25,19 @@ class ModelDecomposer:
         self.provider = provider
 
     def decompose(self, task: Task) -> tuple[Task, ...] | None:
+        return self.decompose_with_feedback(task, ())
+
+    def decompose_with_feedback(
+        self, task: Task, previous_failures: tuple[str, ...]
+    ) -> tuple[Task, ...] | None:
         request = ModelRequest(
             system_prompt=(
                 "You are a task planner. Decide whether this task needs smaller "
                 "independent child tasks. Return only JSON: "
                 '{"should_decompose": boolean, "tasks": [{"title": string, '
                 '"description": string, "acceptance_criteria": [string]}]}. '
-                "If no decomposition is needed, use false and an empty tasks array."
+                "If no decomposition is needed, use false and an empty tasks array. "
+                "Correct any previous planning errors: " + json.dumps(previous_failures)
             ),
             user_prompt=json.dumps({
                 "task_id": task.id,
