@@ -297,6 +297,15 @@ class SQLiteStore:
             self._event(db, row["objective_id"], task_id, "task_result_saved",
                         {"artifact_count": len(artifact_list)})
 
+    def get_result(self, task_id: str) -> str | None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT result FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+        if row is None:
+            raise KeyError(task_id)
+        return row["result"]
+
     def get_artifacts(self, task_id: str) -> list[Artifact]:
         with self._connect() as db:
             rows = db.execute(
