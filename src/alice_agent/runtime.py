@@ -135,7 +135,6 @@ class SequentialRunner:
                         self.store.set_task_status(task.id, TaskStatus.FAILED)
                         raise ValueError("Every decomposed task must name its parent")
                     self.store.add_tasks(objective_id, children)
-                    self.store.set_task_status(task.id, TaskStatus.NEEDS_DECOMPOSITION)
                     continue
 
             selected_results = tuple(
