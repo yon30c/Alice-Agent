@@ -217,6 +217,10 @@ class SQLiteStore:
             raise ValueError("At least one child task is required")
         if any(task.objective_id != objective_id for task in additions):
             raise ValueError("Every added task must belong to the objective")
+        parent_ids = {task.parent_id for task in additions}
+        if len(parent_ids) != 1 or None in parent_ids:
+            raise ValueError("Added tasks must share one existing parent")
+        parent_id = next(iter(parent_ids))
 
         with self._connect() as db:
             objective = db.execute(
@@ -238,6 +242,14 @@ class SQLiteStore:
                 for row in existing_rows
             ]
             validate_task_graph(existing + additions)
+            parent = next((task for task in existing if task.id == parent_id), None)
+            if parent is None:
+                raise ValueError(f"Unknown parent task: {parent_id}")
+            parent_status = db.execute(
+                "SELECT status FROM tasks WHERE id = ?", (parent_id,)
+            ).fetchone()["status"]
+            if parent_status != TaskStatus.RUNNING.value:
+                raise ValueError("Only a running task can be decomposed")
             for task in additions:
                 db.execute(
                     """INSERT INTO tasks
@@ -250,8 +262,12 @@ class SQLiteStore:
                         json.dumps(task.dependencies),
                     ),
                 )
+            db.execute(
+                "UPDATE tasks SET status = ? WHERE id = ?",
+                (TaskStatus.NEEDS_DECOMPOSITION.value, parent_id),
+            )
             self._event(
-                db, objective_id, None, "tasks_decomposed",
+                db, objective_id, parent_id, "tasks_decomposed",
                 {"task_ids": [task.id for task in additions]},
             )
 
