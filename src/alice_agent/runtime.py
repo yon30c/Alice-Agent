@@ -47,6 +47,7 @@ class SequentialRunner:
         self.verifier = verifier
 
     def run_ready(self, objective_id: str, max_tasks: int | None = None) -> int:
+        self.store.recover_incomplete_tasks(objective_id)
         tasks = self.store.get_tasks(objective_id)
         statuses = self.store.get_task_statuses(objective_id)
         completed = 0
