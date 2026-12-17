@@ -327,7 +327,8 @@ class SQLiteStore:
                 TaskStatus.PENDING, TaskStatus.COMPLETED, TaskStatus.FAILED,
             },
             TaskStatus.NEEDS_DECOMPOSITION: {
-                TaskStatus.PENDING, TaskStatus.FAILED, TaskStatus.CANCELLED,
+                TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.FAILED,
+                TaskStatus.CANCELLED,
             },
             TaskStatus.BLOCKED: {TaskStatus.PENDING, TaskStatus.CANCELLED},
             TaskStatus.FAILED: {TaskStatus.PENDING, TaskStatus.CANCELLED},
