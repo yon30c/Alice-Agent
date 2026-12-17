@@ -20,6 +20,12 @@ class TaskGraphTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cycle"):
             validate_task_graph([first, second])
 
+    def test_rejects_parent_cycle(self):
+        first = Task("objective", "First", "", (), parent_id="second", id="first")
+        second = Task("objective", "Second", "", (), parent_id="first", id="second")
+        with self.assertRaisesRegex(ValueError, "parent cycle"):
+            validate_task_graph([first, second])
+
     def test_rejects_unknown_dependency(self):
         task = Task("objective", "Task", "", (), dependencies=("missing",))
         with self.assertRaisesRegex(ValueError, "unknown dependencies"):
@@ -34,6 +40,8 @@ class SQLiteStoreTests(unittest.TestCase):
             task = Task(objective.id, "Research", "Collect facts", ("Evidence exists",))
             store.create_objective(objective, [task])
 
+            store.set_task_status(task.id, TaskStatus.RUNNING)
+            store.set_task_status(task.id, TaskStatus.VERIFYING)
             store.set_task_status(task.id, TaskStatus.COMPLETED)
             store.save_result(
                 task.id,
