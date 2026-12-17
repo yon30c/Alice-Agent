@@ -30,20 +30,21 @@ Both capabilities use the same task orchestration and execution engine.
 
 ## Current implementation
 
-The first runtime foundation is now in place:
+The first runtime foundation is in place:
 
 - Python package with no runtime dependencies.
 - SQLite persistence for objectives, task graphs, artifacts, and lifecycle events.
 - Dependency and parent-hierarchy validation, including cycle detection.
 - Enforced task-state transitions and recovery of interrupted in-flight tasks.
 - Sequential execution of dependency-ready tasks.
-- A worker context is constructed from the task and its dependency artifacts only; its conversation starts empty.
-- A verifier must accept a result before the task is marked completed.
-- A decomposer can recursively split a task into child tasks, with configurable depth and task-count limits.
-- A parent is assembled in a new worker context only after all its children are verified; it receives child results and artifacts, not their conversations.
-- Child insertion and the parent decomposition state are persisted atomically.
+- Fresh worker contexts assembled only from explicitly selected dependency and child outputs.
+- Recursive decomposition with configurable depth and task-count limits.
+- Parent assembly only after all child tasks are verified.
+- A stateless model-provider contract: each generation receives one explicit request and no implicit conversation history.
+- A deterministic fake provider that records requests for isolation tests.
+- Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 
-The decomposition interface is model-independent for now. The next milestone is to connect fresh-context planner, worker, and verifier calls to a real model provider. Bounded retries and real tools will follow. No integration with Alice has started.
+The provider contract is ready for a real adapter, but Ollama is not connected yet. Real tool execution, bounded retries, and stronger end-to-end recovery scenarios remain future work. No integration with Alice has started.
 
 ## Development
 
