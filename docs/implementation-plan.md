@@ -25,8 +25,12 @@ Status: initial runtime, stateless model roles, and Ollama adapter implemented; 
 - [x] Define a stateless model-provider protocol and deterministic fake provider.
 - [x] Add independent model-backed decomposer, worker, and verifier adapters.
 - [x] Add tests for provider isolation and structured role responses.
-- [ ] Add bounded retries and explicit attempt tracking.
-- [ ] Expand interruption/recovery acceptance scenarios.
+- [x] Add durable attempt records and bounded worker/verifier retries.
+- [x] Give each retry a fresh context with concise prior failure notes.
+- [x] Mark unfinished attempts as interrupted during recovery.
+- [x] Test transient worker failure, verification rejection, retry exhaustion, and interrupted-attempt recovery.
+- [ ] Add bounded retry policy for planner/decomposer calls and backoff.
+- [ ] Expand crash-boundary recovery acceptance scenarios.
 
 ### Stage 3 — Ollama adapter
 - [x] Implement Ollama `/api/generate` adapter with no chat history.
