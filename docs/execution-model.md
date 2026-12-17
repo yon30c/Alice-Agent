@@ -1,6 +1,6 @@
 # Execution Model
 
-Status: proposed contract for the first standalone runtime.
+Status: design contract; initial persistence and recursive sequential execution are implemented.
 
 This document makes the task lifecycle explicit. It is intentionally narrower than a full agent framework.
 
@@ -115,7 +115,13 @@ Every child task must have a bounded deliverable and acceptance criteria. The pa
 
 Reject decomposition that creates empty tasks, duplicate work without justification, dependency cycles, or depth/task-count limit violations.
 
-## 7. Recovery semantics
+## 7. Current runtime coverage
+
+The initial Python runtime now implements SQLite-backed objectives and tasks, graph validation, task lifecycle transitions, event records, result/artifact persistence, and a sequential runner. The runner supports an injected decomposer, recursively inserts child tasks within configured depth/task-count limits, and assembles a parent only after all children are verified. Parent insertion and its `needs_decomposition` state are committed atomically.
+
+Each worker call receives a newly constructed context with an empty conversation field. Dependency results/artifacts and completed child outputs are passed explicitly. The runtime does not yet include a real model adapter, model-driven decomposition prompt, execution-attempt records, bounded retries, final objective synthesis/status, or real tools.
+
+## 8. Recovery semantics
 
 - A process restart must not erase objective, task, artifact, or event records.
 - A task left in `running` without a live attempt is reconciled as interrupted.
@@ -125,7 +131,7 @@ Reject decomposition that creates empty tasks, duplicate work without justificat
 - Repeating the same failed action without changing inputs or strategy is not considered recovery.
 - Uncertain side effects must be checked before retrying non-idempotent actions.
 
-## 8. First milestone acceptance criteria
+## 9. First milestone acceptance criteria
 
 The first end-to-end proof is successful only when a standalone test can demonstrate:
 
