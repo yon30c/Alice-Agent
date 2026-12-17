@@ -40,6 +40,13 @@ class FlakyDecomposer:
         return None
 
 
+class ExhaustingDecomposer:
+    def decompose(self, task):
+        if task.title == "Planner fails":
+            raise ValueError("invalid planning response")
+        return None
+
+
 class SimpleWorker:
     def execute(self, context):
         return TaskOutput("Attempted output")
@@ -117,6 +124,29 @@ class AttemptLifecycleTests(unittest.TestCase):
                 store.get_task_statuses(objective.id)[task.id],
                 TaskStatus.COMPLETED,
             )
+
+    def test_planner_exhaustion_fails_only_its_task(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = SQLiteStore(Path(directory) / "agent.db")
+            objective = Objective("Mixed work", "One planning failure and one independent task")
+            failing = Task(objective.id, "Planner fails", "Cannot be planned", ("Done",))
+            independent = Task(objective.id, "Independent", "Can proceed", ("Done",))
+            store.create_objective(objective, [failing, independent])
+            runner = SequentialRunner(
+                store, SimpleWorker(), AlwaysAccept(), ExhaustingDecomposer(),
+                max_planning_attempts=2,
+            )
+
+            self.assertEqual(runner.run_ready(objective.id), 1)
+            statuses = store.get_task_statuses(objective.id)
+            self.assertEqual(statuses[failing.id], TaskStatus.FAILED)
+            self.assertEqual(statuses[independent.id], TaskStatus.COMPLETED)
+            with store._connect() as db:
+                failures = db.execute(
+                    "SELECT COUNT(*) FROM events WHERE task_id = ? "
+                    "AND event_type = 'planning_attempt_failed'", (failing.id,)
+                ).fetchone()[0]
+            self.assertEqual(failures, 2)
 
     def test_interrupted_running_attempt_is_closed_during_recovery(self):
         with tempfile.TemporaryDirectory() as directory:
