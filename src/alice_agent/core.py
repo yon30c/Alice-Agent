@@ -1,0 +1,261 @@
+"""Core records, graph validation, and SQLite persistence.
+
+The database is the source of truth. Model conversations are deliberately
+not represented here: an execution context is temporary by design.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+import json
+from pathlib import Path
+import sqlite3
+from typing import Iterable
+from uuid import uuid4
+
+
+class TaskStatus(StrEnum):
+    PENDING = "pending"
+    READY = "ready"
+    RUNNING = "running"
+    NEEDS_DECOMPOSITION = "needs_decomposition"
+    BLOCKED = "blocked"
+    VERIFYING = "verifying"
+    COMPLETED = "completed"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+@dataclass(frozen=True)
+class Objective:
+    title: str
+    description: str
+    id: str = field(default_factory=lambda: str(uuid4()))
+
+
+@dataclass(frozen=True)
+class Task:
+    objective_id: str
+    title: str
+    description: str
+    acceptance_criteria: tuple[str, ...]
+    dependencies: tuple[str, ...] = ()
+    parent_id: str | None = None
+    id: str = field(default_factory=lambda: str(uuid4()))
+
+
+@dataclass(frozen=True)
+class Artifact:
+    task_id: str
+    name: str
+    content: str
+    media_type: str = "text/plain"
+    id: str = field(default_factory=lambda: str(uuid4()))
+
+
+def validate_task_graph(tasks: Iterable[Task]) -> None:
+    """Reject duplicate IDs, missing dependencies, self-links, and cycles."""
+    items = list(tasks)
+    by_id = {task.id: task for task in items}
+    if len(by_id) != len(items):
+        raise ValueError("Task IDs must be unique")
+
+    for task in items:
+        if task.id in task.dependencies:
+            raise ValueError(f"Task {task.id} cannot depend on itself")
+        missing = set(task.dependencies) - by_id.keys()
+        if missing:
+            raise ValueError(
+                f"Task {task.id} has unknown dependencies: {sorted(missing)}"
+            )
+        if task.parent_id is not None and task.parent_id not in by_id:
+            raise ValueError(f"Task {task.id} has unknown parent {task.parent_id}")
+
+    visiting: set[str] = set()
+    visited: set[str] = set()
+
+    def visit(task_id: str) -> None:
+        if task_id in visiting:
+            raise ValueError("Task graph contains a dependency cycle")
+        if task_id in visited:
+            return
+        visiting.add(task_id)
+        for dependency_id in by_id[task_id].dependencies:
+            visit(dependency_id)
+        visiting.remove(task_id)
+        visited.add(task_id)
+
+    for task_id in by_id:
+        visit(task_id)
+
+
+class SQLiteStore:
+    """Small durable store for objectives, tasks, artifacts, and events."""
+
+    def __init__(self, database: str | Path) -> None:
+        self.database = str(database)
+        if self.database != ":memory:":
+            Path(self.database).parent.mkdir(parents=True, exist_ok=True)
+        self._initialize()
+
+    def _connect(self) -> sqlite3.Connection:
+        connection = sqlite3.connect(self.database)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
+        return connection
+
+    def _initialize(self) -> None:
+        with self._connect() as db:
+            db.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS objectives (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY,
+                    objective_id TEXT NOT NULL REFERENCES objectives(id),
+                    parent_id TEXT REFERENCES tasks(id),
+                    title TEXT NOT NULL,
+                    description TEXT NOT NULL,
+                    acceptance_criteria TEXT NOT NULL,
+                    dependencies TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending',
+                    result TEXT,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS artifacts (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL REFERENCES tasks(id),
+                    name TEXT NOT NULL,
+                    media_type TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                CREATE TABLE IF NOT EXISTS events (
+                    id TEXT PRIMARY KEY,
+                    objective_id TEXT NOT NULL REFERENCES objectives(id),
+                    task_id TEXT,
+                    event_type TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                """
+            )
+
+    def create_objective(self, objective: Objective, tasks: Iterable[Task]) -> None:
+        task_list = list(tasks)
+        if any(task.objective_id != objective.id for task in task_list):
+            raise ValueError("Every task must belong to the supplied objective")
+        validate_task_graph(task_list)
+
+        with self._connect() as db:
+            db.execute(
+                "INSERT INTO objectives (id, title, description) VALUES (?, ?, ?)",
+                (objective.id, objective.title, objective.description),
+            )
+            for task in task_list:
+                db.execute(
+                    """INSERT INTO tasks
+                    (id, objective_id, parent_id, title, description,
+                     acceptance_criteria, dependencies)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        task.id, task.objective_id, task.parent_id, task.title,
+                        task.description, json.dumps(task.acceptance_criteria),
+                        json.dumps(task.dependencies),
+                    ),
+                )
+            self._event(db, objective.id, None, "objective_created",
+                        {"task_count": len(task_list)})
+
+    def get_tasks(self, objective_id: str) -> list[Task]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM tasks WHERE objective_id = ? ORDER BY rowid",
+                (objective_id,),
+            ).fetchall()
+        return [
+            Task(
+                id=row["id"],
+                objective_id=row["objective_id"],
+                parent_id=row["parent_id"],
+                title=row["title"],
+                description=row["description"],
+                acceptance_criteria=tuple(json.loads(row["acceptance_criteria"])),
+                dependencies=tuple(json.loads(row["dependencies"])),
+            )
+            for row in rows
+        ]
+
+    def get_task_statuses(self, objective_id: str) -> dict[str, TaskStatus]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT id, status FROM tasks WHERE objective_id = ?",
+                (objective_id,),
+            ).fetchall()
+        return {row["id"]: TaskStatus(row["status"]) for row in rows}
+
+    def set_task_status(self, task_id: str, status: TaskStatus) -> None:
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT objective_id FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            db.execute("UPDATE tasks SET status = ? WHERE id = ?",
+                       (status.value, task_id))
+            self._event(db, row["objective_id"], task_id, "task_status_changed",
+                        {"status": status.value})
+
+    def save_result(
+        self, task_id: str, result: str, artifacts: Iterable[Artifact] = ()
+    ) -> None:
+        artifact_list = list(artifacts)
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT objective_id FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if any(item.task_id != task_id for item in artifact_list):
+                raise ValueError("Artifact task_id must match the result task")
+            db.execute("UPDATE tasks SET result = ? WHERE id = ?",
+                       (result, task_id))
+            for item in artifact_list:
+                db.execute(
+                    """INSERT INTO artifacts
+                    (id, task_id, name, media_type, content)
+                    VALUES (?, ?, ?, ?, ?)""",
+                    (item.id, item.task_id, item.name, item.media_type, item.content),
+                )
+            self._event(db, row["objective_id"], task_id, "task_result_saved",
+                        {"artifact_count": len(artifact_list)})
+
+    def get_artifacts(self, task_id: str) -> list[Artifact]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM artifacts WHERE task_id = ? ORDER BY rowid",
+                (task_id,),
+            ).fetchall()
+        return [
+            Artifact(
+                id=row["id"], task_id=row["task_id"], name=row["name"],
+                media_type=row["media_type"], content=row["content"],
+            )
+            for row in rows
+        ]
+
+    def _event(
+        self, db: sqlite3.Connection, objective_id: str, task_id: str | None,
+        event_type: str, payload: dict[str, object],
+    ) -> None:
+        db.execute(
+            """INSERT INTO events (id, objective_id, task_id, event_type, payload)
+            VALUES (?, ?, ?, ?, ?)""",
+            (str(uuid4()), objective_id, task_id, event_type, json.dumps(payload)),
+        )
