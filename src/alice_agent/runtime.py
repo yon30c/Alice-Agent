@@ -197,6 +197,9 @@ class SequentialRunner:
         """Retry planner calls with fresh requests and durable failure feedback."""
         failures: list[str] = []
         for number in range(1, self.max_planning_attempts + 1):
+            self.store.record_task_event(
+                task.id, "planning_attempt_started", {"attempt": number}
+            )
             try:
                 feedback_method = getattr(self.decomposer, "decompose_with_feedback", None)
                 if callable(feedback_method):
@@ -219,7 +222,7 @@ class SequentialRunner:
                      "error_message": message[:1000]},
                 )
                 if number < self.max_planning_attempts and self.retry_backoff_seconds:
-                    time.sleep(self.retry_backoff_seconds * (2 ** (number - 1)))
+                    time.sleep(min(30.0, self.retry_backoff_seconds * (2 ** (number - 1))))
         raise RuntimeError(
             f"Planner exhausted {self.max_planning_attempts} attempts: {failures[-1]}"
         )
