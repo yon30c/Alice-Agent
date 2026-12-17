@@ -39,8 +39,11 @@ The first runtime foundation is now in place:
 - Sequential execution of dependency-ready tasks.
 - A worker context is constructed from the task and its dependency artifacts only; its conversation starts empty.
 - A verifier must accept a result before the task is marked completed.
+- A decomposer can recursively split a task into child tasks, with configurable depth and task-count limits.
+- A parent is assembled in a new worker context only after all its children are verified; it receives child results and artifacts, not their conversations.
+- Child insertion and the parent decomposition state are persisted atomically.
 
-The current runner is intentionally small. Recursive model-driven decomposition, bounded retries, real model providers, and real tools are the next implementation steps. No integration with Alice has started.
+The decomposition interface is model-independent for now. The next milestone is to connect fresh-context planner, worker, and verifier calls to a real model provider. Bounded retries and real tools will follow. No integration with Alice has started.
 
 ## Development
 
