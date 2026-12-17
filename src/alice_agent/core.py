@@ -238,12 +238,36 @@ class SQLiteStore:
         return len(rows)
 
     def set_task_status(self, task_id: str, status: TaskStatus) -> None:
+        allowed = {
+            TaskStatus.PENDING: {TaskStatus.READY, TaskStatus.RUNNING, TaskStatus.CANCELLED},
+            TaskStatus.READY: {TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.CANCELLED},
+            TaskStatus.RUNNING: {
+                TaskStatus.PENDING, TaskStatus.NEEDS_DECOMPOSITION,
+                TaskStatus.VERIFYING, TaskStatus.FAILED,
+            },
+            TaskStatus.VERIFYING: {
+                TaskStatus.PENDING, TaskStatus.COMPLETED, TaskStatus.FAILED,
+            },
+            TaskStatus.NEEDS_DECOMPOSITION: {
+                TaskStatus.PENDING, TaskStatus.FAILED, TaskStatus.CANCELLED,
+            },
+            TaskStatus.BLOCKED: {TaskStatus.PENDING, TaskStatus.CANCELLED},
+            TaskStatus.FAILED: {TaskStatus.PENDING, TaskStatus.CANCELLED},
+            TaskStatus.COMPLETED: set(),
+            TaskStatus.CANCELLED: set(),
+        }
         with self._connect() as db:
             row = db.execute(
                 "SELECT objective_id FROM tasks WHERE id = ?", (task_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(task_id)
+            current_row = db.execute(
+                "SELECT status FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            current = TaskStatus(current_row["status"])
+            if status != current and status not in allowed[current]:
+                raise ValueError(f"Invalid task transition: {current} -> {status}")
             db.execute("UPDATE tasks SET status = ? WHERE id = ?",
                        (status.value, task_id))
             self._event(db, row["objective_id"], task_id, "task_status_changed",
