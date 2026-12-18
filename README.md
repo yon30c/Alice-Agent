@@ -69,3 +69,22 @@ python -m unittest discover -s tests -v
 ```
 
 See [Architecture](docs/architecture.md) and [Execution Model](docs/execution-model.md) for the design contracts.
+
+## Operator CLI
+
+Install the package in editable mode, then inspect persisted work with:
+
+```bash
+alice-agent --db ./alice-agent.db list
+alice-agent --db ./alice-agent.db show <objective-id>
+alice-agent --db ./alice-agent.db task <task-id>
+```
+
+The database path can also be supplied through `ALICE_AGENT_DB`. The CLI can reconcile an unknown side-effecting tool invocation only after its real-world outcome has been checked, then resume the blocked task:
+
+```bash
+alice-agent --db ./alice-agent.db reconcile <invocation-id> --outcome succeeded --note "Verified in the target system" --output '{"id":"remote-123"}'
+alice-agent --db ./alice-agent.db resume <task-id>
+```
+
+For a confirmed failed action, use `--outcome failed` without `--output`. Reconciliation records the operator's verified outcome; it does not inspect or change the external system itself. The CLI never retries a tool action automatically.
