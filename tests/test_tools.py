@@ -154,6 +154,54 @@ class ToolExecutorTests(unittest.TestCase):
         )
 
 
+
+    def test_write_observation_carries_its_durable_action_id(self):
+        from types import SimpleNamespace
+        from alice_agent.tools import (
+            ToolDefinition, ToolPermission, ToolRegistry,
+        )
+
+        class Journal:
+            def find_reusable_tool_invocation(self, task_id, tool_name, arguments):
+                return None
+
+            def start_tool_invocation(
+                self, objective_id, task_id, attempt_id, tool_name, arguments
+            ):
+                return SimpleNamespace(id="durable-action-1")
+
+            def finish_tool_invocation(
+                self, invocation_id, *, status, output=None,
+                error_category=None, error_message=None,
+            ):
+                self.finished_id = invocation_id
+
+        registry = ToolRegistry()
+        registry.register(ToolDefinition(
+            name="save",
+            description="Save one value.",
+            input_schema={
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
+            },
+            handler=lambda args: {"saved": args["value"]},
+            permission=ToolPermission.WRITE,
+        ))
+        journal = Journal()
+        result = ToolExecutor(registry, journal).execute(
+            ToolCall("save", {"value": "hello"}),
+            approved=True,
+            objective_id="objective-1",
+            task_id="task-1",
+            attempt_id="attempt-1",
+        )
+
+        observation = result.to_observation()
+        self.assertEqual(journal.finished_id, "durable-action-1")
+        self.assertEqual(observation["action_id"], "durable-action-1")
+        self.assertEqual(observation["status"], "succeeded")
+
     def test_tool_result_exposes_a_structured_observation(self):
         from alice_agent.tools import ToolResult
 
