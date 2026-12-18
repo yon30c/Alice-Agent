@@ -11,7 +11,7 @@ Review date: 2026-12-17
 | [OpenHands Software Agent SDK](https://github.com/OpenHands/software-agent-sdk) | MIT | Tool contracts, workspace abstraction, event model, agent execution and server boundaries | Strong reference for autonomous execution. Reviewed source at commit 0662d24ee6b8c26d12dc92043b17aa4f6a2c3e27. Do not adopt the full SDK: current packages require Python >=3.12 and bring a large dependency/runtime surface. |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | MIT | Toolsets, browser integration, skills, context pruning and operational recovery | Reuse targeted modules/patterns where dependencies and boundaries fit. Avoid importing the complete application. |
 | [Open Deep Research](https://github.com/langchain-ai/open_deep_research) | MIT | Research brief, supervisor/researcher workflow, search-provider integration, evidence compression and report synthesis | Strong reference for a dedicated research capability. Source reviewed at commit 1b7d2e80db9faa586165c60e09096dbbfd483a64. Repository is archived; do not adopt its full runtime. Reimplement/adapt the useful workflow behind Alice Agent's task, tool and artifact contracts. |
-| [Browser Use](https://github.com/browser-use/browser-use) | MIT | Browser automation through Chrome DevTools Protocol and a persistent REPL | Preferred candidate for browser capability. Keep optional because it brings a substantial dependency stack and browser runtime requirements. |
+| [Browser Use](https://github.com/browser-use/browser-use) | MIT | CDP browser control, persistent Python REPL, domain guards, browser lifecycle and recovery | Source reviewed at commit 68dd14f0b5203a086dac0f50acee6b3322e4bd7f. Do not adopt its agent/runtime; evaluate browser-harness separately as an optional low-level browser adapter if/when browser capability is implemented. |
 | [OpenClaw](https://github.com/openclaw/openclaw) | Not revalidated in this review | Session persistence, compaction and context lifecycle | Continue architectural review; do not copy code until the exact license and source files are checked. |
 
 ## Open Deep Research: source-code review
@@ -149,6 +149,58 @@ Carry forward these targeted design decisions:
 
 No Hermes source code is copied and no dependency is added by this review. If substantial source is copied later, preserve the Nous Research MIT copyright/license notice and record the exact upstream path and commit. Never reuse Nous Research's registered Google OAuth client credentials.
 
+
+## Browser Use: source-code review
+
+Reviewed upstream `browser-use/browser-use` at commit `68dd14f0b5203a086dac0f50acee6b3322e4bd7f` (2026-12-16). License: MIT, copyright Gregor Zunic (2024). The reviewed release is version 1.0.12 and supports Python >=3.11. Also inspected its direct browser infrastructure dependency, `browser-use/browser-harness`, at commit `7e378be413d4d16eefd72b7592453b8d5cafea17`; it is separately MIT licensed, copyright Browser Use (2026).
+
+Reviewed source and tests:
+
+- `browser_use/agent/service.py`, `browser_use/agent/loop.py`, `browser_use/agent/prompt.py`
+- `browser_use/browser/browser.py`, `browser_use/browser/local.py`
+- `browser_use/domains.py`, `browser_use/tools.py`, `browser_use/auth.py`, `browser_use/exceptions.py`
+- `browser_use/repl/session.py`, `browser_use/repl/worker.py`
+- `tests/ci/test_domains.py`, `tests/ci/test_rate_limit.py`
+- `pyproject.toml`, `MIGRATING.md`, `LICENSE`
+- `browser-harness/pyproject.toml` and `LICENSE`
+
+### Important version/architecture finding
+
+Browser Use 1.0 is a major engine replacement, not merely a small Playwright/CDP helper. Its agent writes Python into a persistent REPL and controls the browser through browser-harness helpers and raw CDP, with Pydantic AI providing the model/tool loop. Its defaults also changed: `Browser()` now creates a Browser Use Cloud browser; a local browser must be requested explicitly (for example `Browser('chromium')`). The cloud path uses Browser Use's hosted browser service and API key. This is materially different from the older 0.x DOM-action architecture and from the lightweight CDP adapter we would want.
+
+### What is worth reusing
+
+1. **Browser lifecycle and process recovery.** `Browser` owns startup, attachment, daemon lifecycle, download collection and cleanup. It handles late cloud startup, dead browser daemons, cancellation and shutdown. The lower-level `browser-harness` daemon is the most interesting candidate for a future browser adapter because it separates CDP transport/process management from Browser Use's model loop.
+2. **Domain matching is security-conscious.** `domains.py` canonicalizes hosts using browser-compatible URL rules, IDNA and IP parsing; it handles user-info tricks, path traversal segments, ports, schemes and lookalike domains. `test_domains.py` contains substantial regression coverage for these edge cases. If Alice-Agent later needs domain allowlists, use this as a reference or adapt the small matcher with its tests.
+3. **Multiple enforcement layers are better than a prompt-only rule.** Browser Use checks navigation in REPL helpers, blocks main-frame navigations through a CDP Fetch guard, and sweeps tabs after each cell. The implementation explicitly documents that this is a guard for an aligned model, not a sandbox.
+4. **Persistent REPL restart behavior is operationally thoughtful.** A cell runs in a child process so a hung cell can be killed. Restarting the worker loses Python variables but preserves files, checkpoints and browser state. Cell output is capped, partial output is retained on disk, the worker environment is allowlisted, and the local IPC uses a random token. These are useful patterns for an optional isolated browser worker, though the REPL itself is not safe isolation.
+5. **Browser sessions can survive inference failures without replaying actions.** The latest rate-limit fix counts SDK retries against a bounded per-inference budget, respects Retry-After and opt-outs, and retries the failed inference while retaining browser session/tool history. The regression tests assert that a tool action is executed exactly once during a rate-limit burst. This aligns with Alice-Agent's no-blind-replay rule.
+6. **Result delivery and judging are explicit.** Browser Use has a delivery-only final turn and an optional separate judge that evaluates the run against task criteria. This reinforces our existing distinction between execution and verification, but the judge should not replace Alice-Agent's persisted verifier or objective completion rules.
+
+### What should not be copied as-is
+
+- **Do not embed its agent loop or persistent Python REPL.** The REPL executes model-authored Python and exposes browser helpers, filesystem access and networking. It is a powerful execution environment, not a narrow browser tool. Embedding it would introduce another agent runtime and weaken the boundary around our ToolExecutor and task-attempt model.
+- **Its domain rules are not a security sandbox.** The source explicitly states that subresources (fetches, images and iframes) are not filtered and Python networking is outside the browser guard. Model-written Python can read local files and secret values; screenshots, page JavaScript, cloud live view and recordings can expose typed secrets. Domain allowlists are useful defense-in-depth, not containment.
+- **Do not pass user browser profiles or credentials to an untrusted model worker.** Browser('chrome') can attach to a real user's Chrome, and browser profiles carry authenticated sessions. Any future integration must use a dedicated profile/workspace with explicit user consent and must never expose raw cookies or browser storage to model context.
+- **The browser action model is not compatible with our safety journal by default.** Browser actions are Python/CDP calls inside a cell, not individually registered ToolExecutor calls. We cannot reliably approve, journal, reconcile or deduplicate each consequential action from an opaque Python cell. A browser integration must expose narrow typed actions (navigate, inspect, click, fill, download, etc.) through Alice-Agent's own ToolRegistry and journal, or explicitly classify the entire REPL as a separately approved high-risk capability with strict containment.
+- **The package brings a second agent and a large dependency set.** Browser Use 1.0.12 depends on browser-harness, Pydantic, Pydantic AI with multiple provider extras, Google GenAI, Pillow, MCP, dotenv, pricing and other packages. It would duplicate our model provider, tool loop, context handling and runtime.
+- **Cloud is the default and may incur service/API costs.** We would have to explicitly choose local Chromium and verify the exact runtime behavior. We should not accidentally introduce a hosted browser, API key requirement, cloud profile or usage billing into Alice-Agent.
+- **The current package's custom action API is not a thin extension point.** Its custom tools are Pydantic AI tools inside its own model loop; they do not naturally delegate execution to our ToolExecutor or durable journal.
+
+### Integration decision
+
+Do **not** add `browser-use` as a dependency and do **not** vendor its Agent, REPL or Python execution engine.
+
+Keep these options open for a future browser capability:
+
+1. **First choice for further technical evaluation: browser-harness as an optional low-level CDP adapter.** It is separately MIT licensed and has a narrower purpose, but still brings `cdp-use`, `fetch-use`, Pillow and WebSockets. Before adoption, inspect its daemon authentication, process isolation, CDP command surface, local profile handling and exact transitive licenses at a pinned commit.
+2. **Alternative: a small native CDP adapter.** If the requirements remain limited to navigation, DOM/accessibility inspection, screenshots and a handful of interactions, a focused adapter may be simpler than adopting either full package.
+3. Keep browser operations as typed Alice-Agent tools. Read-only inspection can be READ_ONLY; clicks/fills/submissions/downloads must be classified by their real side effects and routed through approval and the durable action journal. Do not treat every click as harmless.
+4. Use a dedicated browser profile and isolated workspace. Domain allowlists and IP restrictions are defense-in-depth; network egress restrictions and process/container isolation must be enforced outside the model.
+5. Persist browser observations and downloaded files as task artifacts with provenance. A restarted browser worker must recover from persisted state and must never blindly replay a consequential action.
+
+No Browser Use or browser-harness source code is copied and no dependency is added by this review. If code is copied later, preserve the applicable MIT notice and record the exact source path and commit. Browser Use's own hosted service, credentials, API terms and external sites are separate from the open-source license.
+
 ## Architectural fit
 
 Alice Agent's task graph, durable state, fresh-context-per-subtask rule, bounded retries, verification and side-effect journal remain the orchestration authority.
@@ -164,8 +216,8 @@ External components should be integrated behind narrow adapters:
 
 1. **Research capability:** source review completed. Implement the narrow research workflow described above, starting with structured source records and a search/read tool adapter. Avoid importing the archived framework.
 2. **Execution workspace:** the OpenHands review supports defining a small workspace protocol and later adding an isolated backend. Do not adopt its SDK/server; preserve the Python 3.11 target for now.
-3. **Browser capability:** prototype Browser Use as an optional extra. Keep browser installation out of the base package and route consequential actions through Alice Agent's approval and action-journal mechanisms.
-4. **Context operations:** review Hermes and OpenClaw implementations for concrete pruning, compaction and recovery code only when a current Alice Agent requirement calls for it.
+3. **Browser capability:** source review completed. If browser automation becomes a concrete requirement, evaluate browser-harness as an optional CDP adapter against a small native implementation; do not adopt Browser Use's agent/REPL runtime.
+4. **Context operations:** Hermes review completed. Review OpenClaw implementations for concrete pruning, compaction and recovery code only when a current Alice Agent requirement calls for it.
 
 ## Reuse checklist
 
