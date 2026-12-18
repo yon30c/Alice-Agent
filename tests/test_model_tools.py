@@ -72,6 +72,26 @@ class ModelToolLoopTests(unittest.TestCase):
         self.assertTrue(tool_result["success"])
         self.assertEqual(tool_result["output"], {"sum": 42})
 
+    def test_worker_accepts_artifact_path_alias(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "final",
+                "result": "Implemented inventory module.",
+                "artifacts": [{
+                    "path": "inventory.py",
+                    "content": "class InventoryManager:\\n    pass\\n",
+                }],
+            }),
+        ])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry))
+
+        output = worker.execute(self.make_context())
+
+        self.assertEqual(len(output.artifacts), 1)
+        self.assertEqual(output.artifacts[0].name, "inventory.py")
+        self.assertEqual(output.artifacts[0].content, "class InventoryManager:\\n    pass\\n")
+
     def test_model_cannot_self_approve_write_tool(self):
         provider = FakeModelProvider([
             json.dumps({
