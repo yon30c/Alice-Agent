@@ -91,7 +91,7 @@ class OllamaProvider:
             (key, str(data[key]))
             for key in (
                 "model", "total_duration", "load_duration",
-                "prompt_eval_count", "eval_count",
+                "prompt_eval_count", "eval_count", "done_reason",
             )
             if key in data
         )
