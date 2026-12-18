@@ -11,6 +11,7 @@ from .core import (
     validate_task_graph,
 )
 from .ollama import OllamaProvider
+from .workspace import Workspace, approve_workspace_write, build_workspace_registry
 from .providers import ModelProvider, ModelRequest, ModelResponse
 from .tools import (
     ToolCall,
@@ -40,4 +41,7 @@ __all__ = [
     "ToolRegistry",
     "ToolResult",
     "validate_task_graph",
+    "Workspace",
+    "approve_workspace_write",
+    "build_workspace_registry",
 ]
