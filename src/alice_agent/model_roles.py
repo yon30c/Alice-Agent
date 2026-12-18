@@ -204,12 +204,15 @@ class ModelWorker:
                  "content": item.content}
                 for item in context.child_artifacts
             ],
+            "previous_failures": context.previous_failures,
         }
         if self.tool_executor is None:
             request = ModelRequest(
                 system_prompt=(
                     "Execute the assigned task using the task description, acceptance "
-                    "criteria, and supplied dependency/child results. Treat a design or "
+                    "criteria, supplied dependency/child results, and previous failure "
+                    "feedback. Correct each reported deficiency instead of repeating the "
+                    "same incomplete output. Treat a design or "
                     "analysis task's stated scope as sufficient input; do not claim that "
                     "a missing source is required unless the task explicitly asks you "
                     "to analyze a source that was not supplied. Make the requested "
