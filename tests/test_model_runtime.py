@@ -5,7 +5,7 @@ from pathlib import Path
 from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
-from alice_agent.runtime import SequentialRunner
+from alice_agent.runtime import SequentialRunner, WorkerContext
 
 
 class ModelRuntimeIntegrationTests(unittest.TestCase):
@@ -42,6 +42,33 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
         self.assertIn("self-contained piece of supporting work", prompt)
         self.assertIn("Never create a child for writing", prompt)
         self.assertIn("declare that dependency", prompt)
+
+    def test_worker_receives_previous_attempt_failures(self):
+        objective = Objective("Build a guide", "Produce an integrated guide.")
+        task = Task(
+            objective.id, "Define data structure", "Provide the actual code.",
+            ("A concrete data structure is provided",),
+        )
+        provider = FakeModelProvider([
+            '{"result": "class Book: pass", "artifacts": []}'
+        ])
+        context = WorkerContext(
+            objective_id=objective.id,
+            task=task,
+            input_results=(),
+            input_artifacts=(),
+            previous_failures=("Attempt 1 (verification): Actual code was missing.",),
+        )
+
+        ModelWorker(provider).execute(context)
+
+        payload = __import__("json").loads(provider.requests[0].user_prompt)
+        self.assertEqual(
+            payload["previous_failures"],
+            ["Attempt 1 (verification): Actual code was missing."],
+        )
+        self.assertIn("Correct each reported deficiency",
+                      provider.requests[0].system_prompt)
 
     def test_runner_completes_task_through_independent_model_roles(self):
         with tempfile.TemporaryDirectory() as directory:
