@@ -68,7 +68,7 @@ python -m pip install -e .
 python -m unittest discover -s tests -v
 ```
 
-See [Architecture](docs/architecture.md) and [Execution Model](docs/execution-model.md) for the design contracts.
+See [Architecture](docs/architecture.md) and [Execution Model](docs/execution-model.md) for the design contracts. See [Open-source Reuse](docs/open-source-reuse.md) for reviewed upstream components, licensing notes, and integration priorities.
 
 ## Operator CLI
 
