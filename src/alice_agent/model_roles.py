@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Callable
 
 from .core import Artifact, Task
@@ -324,7 +325,9 @@ class ModelWorker:
                 raise RuntimeError(
                     "Tool outcome is uncertain; this task must be reconciled before retry"
                 )
-            last_tool_call = call_signature if not result.success else None
+            # A successful read repeated without an intervening different call is
+            # still a no-op loop; stop it just like a repeated failed call.
+            last_tool_call = call_signature
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
@@ -361,11 +364,56 @@ class ModelWorker:
         return TaskOutput(result=result, artifacts=tuple(parsed_artifacts))
 
 
+def _requires_implementation_evidence(task: Task) -> bool:
+    """Identify tasks whose acceptance requires an actual code deliverable."""
+    task_text = " ".join((
+        task.title, task.description, *task.acceptance_criteria
+    )).casefold()
+    return re.search(
+        r"\\b(implement|implementation|code|class|function|method|module|"
+        r"source file|test file|script|program|data structure)\\b",
+        task_text,
+    ) is not None
+
+
+def _has_implementation_evidence(output: TaskOutput) -> bool:
+    """Require code, not a prose claim that code was created."""
+    if re.search(r"```[\\w+-]*\\s*\\S", output.result):
+        return True
+    code_extensions = {
+        ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs",
+        ".sh", ".sql", ".html", ".css", ".c", ".h", ".cpp", ".cs",
+    }
+    code_pattern = re.compile(
+        r"(?m)^\\s*(class|def|async\\s+def|function|import|from|"
+        r"export|const|let|var|return|SELECT|CREATE\\s+TABLE)\\b"
+    )
+    return any(
+        artifact.content.strip()
+        and artifact.name.casefold().endswith(tuple(code_extensions))
+        and code_pattern.search(artifact.content)
+        for artifact in output.artifacts
+    )
+
+
 class ModelVerifier:
     def __init__(self, provider: ModelProvider) -> None:
         self.provider = provider
 
     def verify(self, task: Task, output: TaskOutput) -> Verification:
+        if (
+            _requires_implementation_evidence(task)
+            and not _has_implementation_evidence(output)
+        ):
+            return Verification(
+                accepted=False,
+                reason=(
+                    "The task requires an implementation, but the worker supplied "
+                    "no code. Provide the actual source in a code block or as a "
+                    "code-file artifact; a prose statement that it was created "
+                    "does not count as evidence."
+                ),
+            )
         request = ModelRequest(
             system_prompt=(
                 "Verify the output strictly against the task acceptance criteria. "
