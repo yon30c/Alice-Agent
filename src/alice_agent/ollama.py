@@ -54,8 +54,10 @@ class OllamaProvider:
             raise ValueError(
                 f"Unsupported response format: {request.response_format}"
             )
-        if self.options:
-            payload["options"] = self.options
+        options = dict(self.options)
+        options.update(request.options)
+        if options:
+            payload["options"] = options
         if self.keep_alive is not None:
             payload["keep_alive"] = self.keep_alive
 
