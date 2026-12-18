@@ -12,7 +12,6 @@ import sys
 
 from alice_agent.core import Objective, Task, SQLiteStore
 from alice_agent.ollama import OllamaProvider
-from alice_agent.providers import ModelRequest
 from alice_agent.model_roles import ModelDecomposer, ModelWorker, ModelVerifier
 from alice_agent.runtime import SequentialRunner
 
@@ -158,24 +157,24 @@ def main():
     store = SQLiteStore(DATABASE)
     objectives = [
         item for item in store.list_objectives()
-        if item.title == OBJECTIVE_TITLE
+        if item["title"] == OBJECTIVE_TITLE
     ]
     if len(objectives) != 1:
         raise SystemExit(
             f"Expected exactly one '{OBJECTIVE_TITLE}' objective; found {len(objectives)}."
         )
-    objective = objectives[0]
-    print(f"Resuming objective: {objective.id}", flush=True)
+    objective_id = objectives[0]["id"]
+    print(f"Resuming objective: {objective_id}", flush=True)
     print(
         "If you want to test an interruption during generation, press Ctrl+C "
         "while WORKER GENERATION START is visible.",
         flush=True,
     )
     runner = make_runner(store)
-    completed = runner.run_ready(objective.id)
+    completed = runner.run_ready(objective_id)
     print(f"Completed in resumed process: {completed}", flush=True)
-    report(store, objective.id)
-    statuses = store.get_task_statuses(objective.id)
+    report(store, objective_id)
+    statuses = store.get_task_statuses(objective_id)
     if all(status.value == "completed" for status in statuses.values()):
         print("\nMIMO RECOVERY E2E PASSED", flush=True)
 
