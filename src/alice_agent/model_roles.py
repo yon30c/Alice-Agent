@@ -205,6 +205,10 @@ class ModelWorker:
                 call, approved=approved, objective_id=context.objective_id,
                 task_id=context.task.id, attempt_id=context.attempt_id,
             )
+            if result.error_category == "unknown_side_effect":
+                raise RuntimeError(
+                    "Tool outcome is uncertain; this task must be reconciled before retry"
+                )
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
