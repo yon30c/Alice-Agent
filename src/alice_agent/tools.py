@@ -117,8 +117,7 @@ class ToolExecutor:
 
     def execute(self, call: ToolCall, *, approved: bool = False) -> ToolResult:
         try:
-            definition = self.registry.get(call.name)
-            self._validate_arguments(definition, call.arguments)
+            definition = self.validate(call)
             if definition.permission != ToolPermission.READ_ONLY and not approved:
                 raise ToolError(
                     f"Tool '{call.name}' requires explicit approval "
@@ -136,12 +135,20 @@ class ToolExecutor:
                 error_message=str(exc).strip()[:1000] or type(exc).__name__,
             )
 
+    def validate(self, call: ToolCall) -> ToolDefinition:
+        """Resolve a registered tool and validate its arguments without running it."""
+        definition = self.registry.get(call.name)
+        self._validate_arguments(definition, call.arguments)
+        return definition
+
     @staticmethod
     def _validate_arguments(
         definition: ToolDefinition, arguments: dict[str, Any]
     ) -> None:
-        if not isinstance(arguments, dict):
-            raise ToolError("Tool arguments must be a JSON object")
+        if not isinstance(arguments, dict) or not all(
+            isinstance(name, str) for name in arguments
+        ):
+            raise ToolError("Tool arguments must be a JSON object with string keys")
         schema = definition.input_schema
         properties = schema.get("properties", {})
         required = schema.get("required", [])
