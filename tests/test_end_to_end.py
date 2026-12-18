@@ -26,7 +26,7 @@ class EndToEndAcceptanceTests(unittest.TestCase):
             )
             store.create_objective(objective, [root])
 
-            provider = FakeModelProvider([
+            first_provider = FakeModelProvider([
                 json.dumps({"should_decompose": True, "tasks": [
                     {"title": "Collect evidence", "description": "Collect the first evidence set.",
                      "acceptance_criteria": ["Evidence set is recorded."]},
@@ -51,15 +51,15 @@ class EndToEndAcceptanceTests(unittest.TestCase):
                             "reason": "Both work streams are combined in the final brief."}),
             ])
 
-            def make_runner(active_store):
+            def make_runner(active_store, active_provider):
                 return SequentialRunner(
-                    active_store, ModelWorker(provider), ModelVerifier(provider),
-                    ModelDecomposer(provider), max_depth=2, max_tasks=5,
+                    active_store, ModelWorker(active_provider), ModelVerifier(active_provider),
+                    ModelDecomposer(active_provider), max_depth=2, max_tasks=5,
                     max_attempts=1,
                 )
 
             # Persist one verified child, then stop at a process-restart boundary.
-            self.assertEqual(make_runner(store).run_ready(objective.id, max_tasks=1), 1)
+            self.assertEqual(make_runner(store, first_provider).run_ready(objective.id, max_tasks=1), 1)
             children = store.get_children(root.id)
             self.assertEqual(len(children), 2)
             first = children[0]
@@ -72,7 +72,7 @@ class EndToEndAcceptanceTests(unittest.TestCase):
 
             # New store and runner instances simulate process restart.
             restarted_store = SQLiteStore(database)
-            self.assertEqual(make_runner(restarted_store).run_ready(objective.id), 2)
+            self.assertEqual(make_runner(restarted_store, resumed_provider).run_ready(objective.id), 2)
 
             statuses = restarted_store.get_task_statuses(objective.id)
             self.assertTrue(all(s == TaskStatus.COMPLETED for s in statuses.values()))
@@ -81,14 +81,15 @@ class EndToEndAcceptanceTests(unittest.TestCase):
                              ["Finding, evidence, and analysis are combined."])
 
             self.assertEqual(
-                [dict(r.metadata)["role"] for r in provider.requests],
+                [dict(r.metadata)["role"] for r in first_provider.requests + resumed_provider.requests],
                 ["decomposer", "decomposer", "worker", "verifier",
                  "decomposer", "worker", "verifier", "worker", "verifier"],
             )
-            self.assertEqual(provider.remaining_responses, 0)
+            self.assertEqual(first_provider.remaining_responses, 0)
+            self.assertEqual(resumed_provider.remaining_responses, 0)
 
             # Synthesis receives selected durable child outputs, never a transcript.
-            payload = json.loads(provider.requests[-2].user_prompt)
+            payload = json.loads(resumed_provider.requests[-2].user_prompt)
             self.assertEqual([value for _, value in payload["child_results"]],
                              ["Evidence collected.", "Evidence analyzed."])
             self.assertEqual({item["name"] for item in payload["child_artifacts"]},
