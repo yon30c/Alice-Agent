@@ -260,7 +260,9 @@ class ModelWorker:
         while True:
             request = ModelRequest(
                 system_prompt=(
-                    "Execute the assigned task. Previous attempt failures are included in task_context.previous_failures; correct them and do not repeat a failed strategy. You may request one registered tool "
+                    "Execute the assigned task. Previous attempt failures are included "
+                    "in task_context.previous_failures; correct them and do not "
+                    "repeat a failed strategy. You may request one registered tool "
                     "at a time, or return a final answer. If workspace file tools are "
                     "available and the task involves a project or code, inspect existing "
                     "files before creating or changing them. Reuse the existing project "
@@ -349,8 +351,7 @@ class ModelWorker:
                 raise RuntimeError(
                     "Tool outcome is uncertain; this task must be reconciled before retry"
                 )
-            # Remember successful and failed calls so consecutive no-op loops
-            # can be reported back to the model on the next iteration.
+            # Remember successful and failed calls to detect consecutive repeats.
             last_tool_call = call_signature
             tool_trace.append({
                 "tool_name": result.tool_name,
