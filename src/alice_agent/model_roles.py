@@ -201,7 +201,10 @@ class ModelWorker:
                         and self.tool_approval(definition, arguments) is True
                     )
                 )
-            result = self.tool_executor.execute(call, approved=approved)
+            result = self.tool_executor.execute(
+                call, approved=approved, objective_id=context.objective_id,
+                task_id=context.task.id, attempt_id=context.attempt_id,
+            )
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
