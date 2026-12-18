@@ -50,7 +50,10 @@ class ToolResult:
             "type": "observation",
             "action_id": self.action_id,
             "tool_name": self.tool_name,
-            "status": "succeeded" if self.success else "failed",
+            "status": (
+                "unknown" if self.error_category == "unknown_side_effect"
+                else "succeeded" if self.success else "failed"
+            ),
             "output": self.output,
             "error_category": self.error_category,
             "error_message": self.error_message,
