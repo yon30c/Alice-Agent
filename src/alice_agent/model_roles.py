@@ -317,6 +317,14 @@ class ModelWorker:
             "inspect existing files before creating or changing them. Reuse the "
             "existing project structure and interfaces; do not invent parallel "
             "implementations. Read a file before editing it, and make focused changes. "
+            "If edit_file fails because the exact text was not found (or matched more "
+            "than once), do not retry that edit or guess another large text block. "
+            "Read the current file again, inspect its actual contents, then either "
+            "make a small edit using a unique exact anchor from that version or use "
+            "write_file to replace the complete file with a coherent version based "
+            "on the contents you just read. Never send an incomplete replacement "
+            "or omit the new function/method declaration. After any write, read "
+            "the file back and verify syntax and the requested behavior. "
             "For any task that implements or changes code, the final response MUST "
             "include each implemented source file as a complete code-file artifact "
             "with its exact contents; after writing a file, read it back before "
@@ -330,11 +338,12 @@ class ModelWorker:
         if self.agent_model is not None:
             last_signature: str | None = None
             repeated_count = 0
+            consecutive_tool_failures = 0
             uncertain_outcome = False
 
             def make_handler(definition: ToolDefinition):
                 def invoke(**arguments: Any) -> dict[str, Any]:
-                    nonlocal last_signature, repeated_count, uncertain_outcome
+                    nonlocal last_signature, repeated_count, consecutive_tool_failures, uncertain_outcome
                     if uncertain_outcome:
                         return {
                             "tool_name": definition.name, "success": False, "output": None,
@@ -380,6 +389,17 @@ class ModelWorker:
                     repeated_count = 0
                     if result.error_category == "unknown_side_effect":
                         uncertain_outcome = True
+                    if result.success:
+                        consecutive_tool_failures = 0
+                    else:
+                        consecutive_tool_failures += 1
+                        if consecutive_tool_failures >= 3:
+                            raise RuntimeError(
+                                "Worker stopped after 3 consecutive failed tool calls. "
+                                "Use the reported errors and current file contents to "
+                                "recover in a new attempt instead of spending the "
+                                "remaining tool-call budget."
+                            )
                     return {
                         "tool_name": result.tool_name,
                         "success": result.success,
