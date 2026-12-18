@@ -187,9 +187,10 @@ class ModelWorker:
             if not isinstance(name, str) or not isinstance(arguments, dict):
                 raise ValueError("Worker tool call has invalid name or arguments")
 
+            call = ToolCall(name=name, arguments=arguments)
             approved = False
             try:
-                definition = self.tool_executor.registry.get(name)
+                definition = self.tool_executor.validate(call)
             except ToolError:
                 definition = None
             if definition is not None:
@@ -200,9 +201,7 @@ class ModelWorker:
                         and self.tool_approval(definition, arguments)
                     )
                 )
-            result = self.tool_executor.execute(
-                ToolCall(name=name, arguments=arguments), approved=approved
-            )
+            result = self.tool_executor.execute(call, approved=approved)
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
