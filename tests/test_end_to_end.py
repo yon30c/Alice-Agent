@@ -46,10 +46,10 @@ class EndToEndAcceptanceTests(unittest.TestCase):
             # First process: plan the graph and complete its first child.
             first_provider = FakeModelProvider([
                 json.dumps({"should_decompose": True, "tasks": [
-                    {"title": "Collect evidence", "description": "Collect the first evidence set.",
-                     "acceptance_criteria": ["Evidence set is recorded."]},
-                    {"title": "Analyze evidence", "description": "Produce the second analysis.",
-                     "acceptance_criteria": ["Analysis is recorded."]},
+                    {"key": "collect", "title": "Collect evidence", "description": "Collect the first evidence set.",
+                     "acceptance_criteria": ["Evidence set is recorded."], "dependencies": []},
+                    {"key": "analyze", "title": "Analyze evidence", "description": "Produce the second analysis.",
+                     "acceptance_criteria": ["Analysis is recorded."], "dependencies": []},
                 ]}),
                 json.dumps({"should_decompose": False, "tasks": []}),
                 json.dumps({"result": "Evidence collected.", "artifacts": [
