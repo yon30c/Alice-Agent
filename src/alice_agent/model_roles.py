@@ -345,11 +345,11 @@ class ModelWorker:
                 def invoke(**arguments: Any) -> dict[str, Any]:
                     nonlocal last_signature, repeated_count, consecutive_tool_failures, uncertain_outcome
                     if uncertain_outcome:
-                        return {
-                            "tool_name": definition.name, "success": False, "output": None,
-                            "error_category": "unknown_side_effect",
-                            "error_message": "A previous tool outcome is uncertain; no further tools will execute.",
-                        }
+                        return ToolResult(
+                            tool_name=definition.name, success=False,
+                            error_category="unknown_side_effect",
+                            error_message="A previous tool outcome is uncertain; no further tools will execute.",
+                        ).to_observation()
                     call = ToolCall(name=definition.name, arguments=dict(arguments))
                     signature = json.dumps(
                         {"name": call.name, "arguments": call.arguments},
@@ -366,15 +366,15 @@ class ModelWorker:
                         # re-inspect current state after an edit or an earlier read.
                         # Repeated writes are blocked to avoid duplicate side effects.
                         if validated is None or validated.permission != ToolPermission.READ_ONLY:
-                            return {
-                                "tool_name": call.name, "success": False, "output": None,
-                                "error_category": "RepeatedToolCall",
-                                "error_message": (
+                            return ToolResult(
+                                tool_name=call.name, success=False,
+                                error_category="RepeatedToolCall",
+                                error_message=(
                                     "This exact write/tool call was already executed. "
                                     "It was not executed again. Inspect the latest file "
                                     "contents and choose a different focused action."
                                 ),
-                            }
+                            ).to_observation()
                     else:
                         repeated_count = 0
                     approved = validated is not None and (
@@ -514,17 +514,15 @@ class ModelWorker:
                             f"Agent stuck: repeated tool call '{name}' with identical "
                             "arguments after corrective feedback"
                         )
-                    result_data = {
-                        "tool_name": name,
-                        "success": False,
-                        "output": None,
-                        "error_category": "RepeatedToolCall",
-                        "error_message": (
+                    result_data = ToolResult(
+                        tool_name=name, success=False,
+                        error_category="RepeatedToolCall",
+                        error_message=(
                             "This exact tool call was already executed consecutively. "
                             "This is the only warning: do not repeat it. Use the previous "
                             "result, choose a different action, or return the final answer."
                         ),
-                    }
+                    ).to_observation()
                     repeated_call_count += 1
                 else:
                     repeated_call_count = 0
