@@ -44,11 +44,20 @@ class ModelDecomposer:
                 "when should_decompose is true. Do not create artificial subtasks "
                 "merely to restate or divide a straightforward task. The parent "
                 "task will automatically run again after all its children complete, "
-                "receiving their results and artifacts; it is responsible for final "
-                "integration. Do NOT create a child task just to integrate or combine "
-                "the other children. For genuine ordering requirements between child "
-                "tasks, express dependencies using the other children\u2019s keys. "
-                "Independent tasks must have empty dependency arrays. "
+                "receiving their results and artifacts; it alone produces the final "
+                "deliverable requested by the user. Never create a child for writing, "
+                "assembling, integrating, or delivering that final output. "
+                "Each child must be a self-contained piece of supporting work: its "
+                "description and acceptance criteria must include enough context and "
+                "instructions for a fresh worker to complete it without seeing the "
+                "parent conversation or guessing what a missing source contains. "
+                "If a child genuinely needs another child's output, declare that "
+                "dependency and state exactly what information it needs. Do not create "
+                "a task that says to analyze or use a previous task/source unless that "
+                "source is supplied through a declared dependency. "
+                "For genuine ordering requirements between child tasks, express "
+                "dependencies using the other children’s keys. Independent tasks "
+                "must have empty dependency arrays. "
                 "Return only JSON matching this structure: "
                 '{"should_decompose": boolean, "tasks": [{"key": string, '
                 '"title": string, "description": string, '
@@ -192,11 +201,21 @@ class ModelWorker:
         if self.tool_executor is None:
             request = ModelRequest(
                 system_prompt=(
-                    "Execute the assigned task using only the supplied information. "
-                    "Return only JSON: {\"result\": string, \"artifacts\": "
-                    "[{\"name\": string, \"content\": string, "
-                    "\"media_type\": string}]}. Do not claim external actions "
-                    "were performed unless tools actually performed them."
+                    "Execute the assigned task using the task description, acceptance "
+                    "criteria, and supplied dependency/child results. Treat a design or "
+                    "analysis task's stated scope as sufficient input; do not claim that "
+                    "a missing source is required unless the task explicitly asks you "
+                    "to analyze a source that was not supplied. Make the requested "
+                    "substantive work the value of result; artifacts are optional. "
+                    "Return only JSON in exactly this shape: "
+                    "{\"result\": \"the substantive task output\", \"artifacts\": "
+                    "[{\"name\": \"artifact name\", \"content\": \"full artifact content\", "
+                    "\"media_type\": \"text/plain\"}]}. Each artifact must be one "
+                    "complete object containing name and content; include media_type "
+                    "in that same object. Never split one artifact across multiple "
+                    "array items. If no artifact is needed, return an empty artifacts "
+                    "array. Do not claim external actions were performed unless tools "
+                    "actually performed them."
                 ),
                 user_prompt=json.dumps(task_payload, ensure_ascii=False),
                 response_format="json",
