@@ -318,7 +318,7 @@ class ModelWorker:
             "with its exact contents; after writing a file, read it back before "
             "returning. A prose claim or filename alone is not implementation evidence. "
             "The workspace is shared by tasks but your model context is not. "
-            "When finished, return a JSON object with type='final', result, and "
+            "When finished, return the final structured output with result and "
             "artifacts. Never claim a tool action succeeded unless its result says so. "
             "Tool permission approvals are controlled by the application, not by you. "
             "Do not invent tools."
