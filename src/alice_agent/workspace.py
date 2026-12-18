@@ -41,11 +41,13 @@ class Workspace:
             raise FileNotFoundError(directory)
         if not target.is_dir():
             raise ValueError("path is not a directory")
-        entries = sorted(
-            item.relative_to(self.root).as_posix()
-            for item in target.rglob("*")
-            if item.is_file()
-        )
+        entries = []
+        for item in target.rglob("*"):
+            if not item.is_file():
+                continue
+            safe_item = self._path(item.relative_to(self.root).as_posix())
+            entries.append(safe_item.relative_to(self.root).as_posix())
+        entries.sort()
         return entries[:MAX_LIST_ENTRIES]
 
     def read_file(self, path: str) -> str:
