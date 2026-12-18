@@ -324,7 +324,7 @@ class ModelWorker:
                 raise RuntimeError(
                     "Tool outcome is uncertain; this task must be reconciled before retry"
                 )
-            last_tool_call = call_signature
+            last_tool_call = call_signature if not result.success else None
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
