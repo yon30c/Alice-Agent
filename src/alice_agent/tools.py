@@ -123,6 +123,9 @@ class ToolRegistry:
 
 
 class ActionJournal(Protocol):
+    def find_reusable_tool_invocation(
+        self, task_id: str, tool_name: str, arguments: dict[str, Any]
+    ) -> Any: ...
     def start_tool_invocation(
         self, objective_id: str, task_id: str, attempt_id: str,
         tool_name: str, arguments: dict[str, Any],
@@ -160,6 +163,15 @@ class ToolExecutor:
             ):
                 raise ToolError("This write/destructive tool requires a durable action journal")
             invocation = None
+            if self.journal is not None and definition.permission != ToolPermission.READ_ONLY:
+                reusable = self.journal.find_reusable_tool_invocation(
+                    task_id or "", call.name, call.arguments
+                )
+                if reusable is not None:
+                    return ToolResult(
+                        tool_name=call.name, success=True,
+                        output=json.loads(reusable.output) if reusable.output is not None else None,
+                    )
             if self.journal is not None:
                 if not all((objective_id, task_id, attempt_id)):
                     raise ToolError("Durable journal requires objective, task, and attempt IDs")
