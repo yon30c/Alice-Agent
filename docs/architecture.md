@@ -151,7 +151,7 @@ After an invocation:
 3. update task state through the orchestrator;
 4. discard the invocation context.
 
-If an invocation fails before its result is persisted, the attempt is treated as incomplete and can be retried under bounded policy.
+If an invocation fails before any side-effecting tool is called, the attempt can be retried under bounded policy. Once a side-effecting tool has been invoked, an unsuccessful or interrupted attempt is blocked until its journal entries are reconciled.
 
 ## 6. Result contract
 
@@ -200,7 +200,7 @@ Tool execution is separate from model reasoning. Tools have explicit schemas, pe
 
 Tools are registered application capabilities, not arbitrary model-generated code. Each registration supplies a stable name, description, input schema, trusted handler, and permission level. The executor accepts only registered names, validates arguments before calling a handler, and returns a structured success/error result. Write/destructive tools require an action journal by default; only explicitly marked local test tools may opt out. The initial schema validator intentionally supports a small JSON Schema subset (object properties, required fields, primitive/container types, enums, and additional-properties control).
 
-Read-only tools may execute directly. Write and destructive tools require an explicit approval flag from the calling application; model output cannot grant its own approval. The executor never retries a tool call, because repeating a side effect may be unsafe. Tool handlers must return JSON-serializable output. The first fake tools exercise this boundary without external access or real side effects. When configured with the SQLite action journal, the executor persists each approved invocation before calling its handler and records the final outcome. An invocation still marked running at restart becomes unknown, never automatically replayed. If a task attempt fails or is interrupted after any tool invocation, the task is blocked for reconciliation instead of being retried. The journal records arguments and outputs for reconciliation; tool adapters must not accept credentials or secrets as arguments.
+Read-only tools may execute directly. Write and destructive tools require an explicit approval flag from the calling application; model output cannot grant its own approval. The executor never retries a tool call, because repeating a side effect may be unsafe. Tool handlers must return JSON-serializable output. The first fake tools exercise this boundary without external access or real side effects. When configured with the SQLite action journal, the executor persists each approved invocation before calling its handler and records the final outcome. An invocation still marked running at restart becomes unknown, never automatically replayed. If a task attempt fails or is interrupted after any tool invocation, the task is blocked for reconciliation instead of being retried. The journal records arguments and outputs for reconciliation; tool adapters must not accept credentials or secrets as arguments. An unknown invocation can be reconciled only while its task is blocked, with an explicit succeeded/failed outcome and a non-empty verification note. A blocked task can return to pending only after all invocations have known outcomes. When a resumed task requests the same write again with identical canonical arguments, the executor returns the confirmed prior output instead of invoking the handler again.
 
 ## 11. Deliberately out of scope for the first implementation
 
