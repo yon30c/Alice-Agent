@@ -43,6 +43,19 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(all(request.response_format == "json" for request in provider.requests))
         self.assertNotIn("prompt A", provider.requests[1].user_prompt)
 
+    def test_worker_prompt_requires_complete_artifact_objects(self):
+        objective = Objective("Goal", "Description")
+        task = Task(objective.id, "Do work", "Produce a useful result", ("A result exists",))
+        provider = FakeModelProvider([
+            '{"result": "Useful result", "artifacts": []}'
+        ])
+
+        ModelWorker(provider).execute(WorkerContext(objective.id, task, (), ()))
+        prompt = provider.requests[0].system_prompt
+        self.assertIn("Each artifact must be one complete object", prompt)
+        self.assertIn("Never split one artifact across multiple array items", prompt)
+        self.assertIn("Treat a design or analysis task's stated scope as sufficient input", prompt)
+
     def test_decomposer_creates_children_with_parent_link(self):
         objective = Objective("Goal", "Description")
         task = Task(objective.id, "Large task", "Too broad", ("Complete",))
