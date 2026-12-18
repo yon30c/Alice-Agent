@@ -54,6 +54,8 @@ class ToolResult:
                 "unknown" if self.error_category == "unknown_side_effect"
                 else "succeeded" if self.success else "failed"
             ),
+            # Keep the legacy boolean while consumers migrate to status.
+            "success": self.success,
             "output": self.output,
             "error_category": self.error_category,
             "error_message": self.error_message,
