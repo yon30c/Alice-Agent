@@ -3,10 +3,27 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
+from alice_agent.core import Artifact, Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
 from alice_agent.runtime import SequentialRunner
+
+
+class CapturingWorker:
+    def __init__(self):
+        self.contexts = []
+
+    def execute(self, context):
+        self.contexts.append(context)
+        return TaskOutput(
+            f"Completed {context.task.title}",
+            (Artifact(context.task.id, context.task.title, f"artifact for {context.task.title}"),),
+        )
+
+
+class AcceptAll:
+    def verify(self, task, output):
+        return Verification(True, "accepted")
 
 
 class EndToEndAcceptanceTests(unittest.TestCase):
@@ -127,6 +144,75 @@ class EndToEndAcceptanceTests(unittest.TestCase):
             )
             self.assertNotIn("conversation", payload)
             self.assertNotIn("messages", payload)
+
+
+
+
+    def test_dependency_context_excludes_unrelated_artifacts_after_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "isolation.sqlite"
+            store = SQLiteStore(database)
+            objective = Objective(
+                "Keep task inputs isolated",
+                "A dependent task may consume only explicitly declared dependency outputs.",
+            )
+            selected = Task(
+                objective.id, "Selected source", "Produce the required input.",
+                ("The source artifact exists.",),
+            )
+            unrelated = Task(
+                objective.id, "Unrelated source", "Produce an unrelated output.",
+                ("The unrelated artifact exists.",),
+            )
+            consumer = Task(
+                objective.id, "Consumer", "Use only the selected source.",
+                ("Only the selected source is available.",),
+                dependencies=(selected.id,),
+            )
+            store.create_objective(objective, [selected, unrelated, consumer])
+
+            first_worker = CapturingWorker()
+            first_runner = SequentialRunner(store, first_worker, AcceptAll())
+            self.assertEqual(first_runner.run_ready(objective.id, max_tasks=2), 2)
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[selected.id], TaskStatus.COMPLETED
+            )
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[unrelated.id], TaskStatus.COMPLETED
+            )
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[consumer.id], TaskStatus.PENDING
+            )
+
+            # Resume with a new store and runner, as after a process restart.
+            restarted_store = SQLiteStore(database)
+            resumed_worker = CapturingWorker()
+            resumed_runner = SequentialRunner(
+                restarted_store, resumed_worker, AcceptAll()
+            )
+            self.assertEqual(resumed_runner.run_ready(objective.id), 1)
+
+            self.assertEqual(len(resumed_worker.contexts), 1)
+            context = resumed_worker.contexts[0]
+            self.assertEqual(context.task.id, consumer.id)
+            self.assertEqual(context.conversation, ())
+            self.assertEqual(
+                [task_id for task_id, _ in context.input_results], [selected.id]
+            )
+            self.assertEqual(
+                [artifact.task_id for artifact in context.input_artifacts],
+                [selected.id],
+            )
+            self.assertEqual(
+                [artifact.content for artifact in context.input_artifacts],
+                ["artifact for Selected source"],
+            )
+            self.assertNotIn(
+                unrelated.id, [task_id for task_id, _ in context.input_results]
+            )
+            self.assertNotIn(
+                unrelated.id, [artifact.task_id for artifact in context.input_artifacts]
+            )
 
 
 if __name__ == "__main__":
