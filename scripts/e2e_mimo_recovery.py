@@ -51,7 +51,8 @@ class LoggingProvider:
                 )
             print(
                 "========== WORKER GENERATION FINISHED =========="
-                f"\nResponse characters: {len(response.content)}\n",
+                f"\nResponse characters: {len(response.content)}"
+                f"\nResponse metadata: {dict(response.metadata)}\n",
                 flush=True,
             )
         return response
