@@ -53,9 +53,10 @@ class OllamaProvider:
                 settings["max_tokens"] = max_tokens
             if extra_body:
                 settings["extra_body"] = extra_body
+            api_base = self.base_url if self.base_url.endswith("/v1") else f"{self.base_url}/v1"
             self._agent_model = OllamaModel(
                 self.model,
-                provider=PydanticOllamaProvider(base_url=f"{self.base_url}/v1"),
+                provider=PydanticOllamaProvider(base_url=api_base),
                 settings=settings,
             )
         return self._agent_model

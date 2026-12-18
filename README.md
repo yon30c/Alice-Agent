@@ -48,7 +48,7 @@ The first runtime foundation is in place:
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 - An explicit tool registry/executor with argument validation, structured results, and approval gates for write/destructive capabilities.
 - Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
-- Optional bounded model-driven tool loop inside a task execution; tool results are passed explicitly to the next stateless model request.
+- PydanticAI manages bounded native tool-calling loops inside a worker invocation; the surrounding runtime discards that model context when the task attempt ends.
 - Application-controlled approval callback for write/destructive tools; model requests cannot approve themselves.
 - SQLite durable action journal records approved write/destructive calls before execution and records their outcomes.
 - Interrupted in-flight tool calls become `unknown`; tasks with tool activity are blocked for reconciliation rather than retried.
@@ -61,7 +61,7 @@ The model roles use PydanticAI with Ollama's OpenAI-compatible `/v1` endpoint. E
 
 ## Development
 
-Install in editable mode and run the standard-library test suite:
+Install in editable mode and run the test suite:
 
 ```bash
 python -m pip install -e .
