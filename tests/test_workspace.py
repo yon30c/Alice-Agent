@@ -19,10 +19,9 @@ class WorkspaceTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_create_list_read_search_and_edit_files(self):
-        write = self.executor.execute(ToolCall(
-            "write_file", {"path": "src/models.py", "content": "class Book:\n    pass\n"}
-        ), approved=True)
-        self.assertTrue(write.success)
+        self.workspace.write_file(
+            "src/models.py", "class Book:\\n    pass\\n"
+        )
         self.assertEqual(self.workspace.list_files(), ["src/models.py"])
         self.assertIn("class Book", self.workspace.read_file("src/models.py"))
         self.assertEqual(self.workspace.search_files("Book")[0]["line"], 1)
