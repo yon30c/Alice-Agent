@@ -172,7 +172,10 @@ class ToolExecutor:
                         tool_name=call.name, success=True,
                         output=json.loads(reusable.output) if reusable.output is not None else None,
                     )
-            if self.journal is not None:
+            if (
+                self.journal is not None
+                and definition.permission != ToolPermission.READ_ONLY
+            ):
                 if not all((objective_id, task_id, attempt_id)):
                     raise ToolError("Durable journal requires objective, task, and attempt IDs")
                 invocation = self.journal.start_tool_invocation(
