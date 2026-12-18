@@ -8,7 +8,7 @@ Review date: 2026-12-17
 
 | Project | License checked | Strongest reusable area | Decision |
 |---|---|---|---|
-| [OpenHands Software Agent SDK](https://github.com/OpenHands/software-agent-sdk) | MIT | Tool implementations, workspace abstraction, event model, agent execution and server boundaries | Highest-priority source for autonomous execution components. Inspect individual packages before adopting; do not pull in the whole SDK by default. |
+| [OpenHands Software Agent SDK](https://github.com/OpenHands/software-agent-sdk) | MIT | Tool contracts, workspace abstraction, event model, agent execution and server boundaries | Strong reference for autonomous execution. Reviewed source at commit 0662d24ee6b8c26d12dc92043b17aa4f6a2c3e27. Do not adopt the full SDK: current packages require Python >=3.12 and bring a large dependency/runtime surface. |
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | MIT | Toolsets, browser integration, skills, context pruning and operational recovery | Reuse targeted modules/patterns where dependencies and boundaries fit. Avoid importing the complete application. |
 | [Open Deep Research](https://github.com/langchain-ai/open_deep_research) | MIT | Research brief, supervisor/researcher workflow, search-provider integration, evidence compression and report synthesis | Strong reference for a dedicated research capability. Source reviewed at commit 1b7d2e80db9faa586165c60e09096dbbfd483a64. Repository is archived; do not adopt its full runtime. Reimplement/adapt the useful workflow behind Alice Agent's task, tool and artifact contracts. |
 | [Browser Use](https://github.com/browser-use/browser-use) | MIT | Browser automation through Chrome DevTools Protocol and a persistent REPL | Preferred candidate for browser capability. Keep optional because it brings a substantial dependency stack and browser runtime requirements. |
@@ -60,6 +60,51 @@ Build a focused research capability that borrows its useful workflow:
 
 The upstream code is MIT licensed. If substantial source code is copied in a future change, include the LangChain copyright and full MIT notice with the copied portion and record the exact source path and commit. The current decision is to adapt the workflow, not copy substantial code.
 
+## OpenHands Software Agent SDK: source-code review
+
+Reviewed the modular Python SDK at commit 0662d24ee6b8c26d12dc92043b17aa4f6a2c3e27 (2026-12-17). License: MIT, copyright OpenHands contributors. Relevant source areas inspected:
+
+- openhands-sdk/openhands/sdk/agent/base.py and agent.py
+- openhands-sdk/openhands/sdk/tool/tool.py
+- openhands-sdk/openhands/sdk/workspace/base.py and workspace/local.py
+- openhands-sdk/openhands/sdk/conversation/event_store.py and conversation/impl/local_conversation.py
+- openhands-tools/openhands/tools/terminal/
+- openhands-tools/openhands/tools/file_editor/
+- openhands-workspace/openhands/workspace/docker/
+- Package pyproject.toml files for SDK, tools and workspace
+
+### What is worth reusing
+
+1. **Workspace as a replaceable execution boundary.** The BaseWorkspace contract separates command execution and file operations from the agent. Local and Docker-backed implementations satisfy the same abstraction. This is a strong pattern for Alice-Agent: tasks should address a workspace interface, not assume commands run on the host.
+2. **Structured tool contracts.** ToolDefinition separates the action schema, executor, observation schema and tool metadata. Pydantic-backed actions and JSON Schema validation are mature ideas worth adopting. Alice-Agent already has a lean equivalent in ToolDefinition/ToolExecutor, so this is a reference rather than a reason to replace our registry.
+3. **Event-sourced conversation runtime.** OpenHands records actions, observations, messages, errors and state transitions as typed events, with an event log and file-backed persistence. This gives excellent inspectability and replay-oriented diagnostics. Alice-Agent already persists task events and action journal records, so adopt only event ideas that improve auditability; do not replace SQLite task state with a conversation transcript.
+4. **Tool safety metadata.** Tool annotations, risk classification and confirmation/security hooks make tool behavior explicit. Our READ_ONLY/WRITE/DESTRUCTIVE permissions and explicit approval are a simpler starting point. The useful lesson is to keep risk and side-effect semantics attached to tool definitions, not hidden in prompts.
+5. **Mature terminal and file tools.** The terminal implementation handles process sessions, timeouts and platform differences. The file editor has explicit operations, structured observations, path restrictions and diff-oriented feedback. These are good candidates for selective adaptation if our own tool implementations become inadequate.
+6. **Agent configuration separated from execution.** AgentBase describes an agent as configuration, while conversation/runtime objects manage the live execution. This separation is useful, although Alice-Agent should keep each task attempt's model context genuinely fresh and avoid carrying a conversation object across child tasks.
+
+### What should not be copied as-is
+
+- **Python compatibility mismatch.** At the reviewed commit, the SDK, tools and workspace packages all declare Python >=3.12. Alice-Agent currently targets Python 3.11+. Adopting the packages directly would raise our minimum Python version.
+- **Large mandatory dependency surface.** The SDK package itself depends on LiteLLM, FastMCP, Pydantic, HTTPX, JSON Schema, image handling, telemetry and other libraries. The tools package adds browser-use, tree-sitter, tmux and more. Workspace support pulls in agent-server and container infrastructure. This is not a small utility dependency.
+- **A second conversation runtime would duplicate our core.** OpenHands Conversation owns iterative agent execution, event history, cancellation, context condensation, MCP lifecycle and tool dispatch. Alice-Agent already owns task decomposition, attempts, persistence, retries, verification and recovery. We should not embed one conversation runtime inside another.
+- **The SDK assumes a broad software-engineering agent.** Its default tool ecosystem and prompt/context machinery are optimized for code workspaces. Alice-Agent needs general autonomous execution and research; software tools should be optional capabilities, not the agent's identity.
+- **Local workspace execution is not a security sandbox.** LocalWorkspace runs commands directly on the host. For untrusted or destructive work, use a genuinely isolated workspace and explicit policy; do not treat a working-directory parameter as a security boundary.
+- **The Docker workspace is coupled to the OpenHands Agent Server.** It provisions an agent-server container and communicates through its API. Reusing it alone would pull in much of the server architecture and would not give Alice-Agent a clean lightweight sandbox.
+
+### Integration decision
+
+Do **not** add openhands-sdk, openhands-tools or openhands-workspace as dependencies, and do not vendor their full agent/conversation runtime.
+
+Keep Alice-Agent's existing task graph, fresh-context worker, verifier, tool approval and durable side-effect journal. Improve selectively:
+
+1. Preserve the current small ToolDefinition/ToolExecutor protocol; consider stronger JSON Schema validation and richer tool metadata only where actual tool requirements justify it.
+2. Introduce a narrow Workspace protocol when the first real command/file tools are implemented: execute command, read/write files, list files, and close/cleanup. Keep host-local execution clearly marked unsafe/unisolated.
+3. Make a Docker or other isolated workspace an optional backend later, independent of the OpenHands Agent Server. Its lifecycle and resource limits must be persisted/controlled by Alice-Agent.
+4. Consider adapting individual terminal/file-editor implementations only after checking their direct imports, license notices, platform assumptions and security behavior. Do not copy broad utility modules with hidden transitive dependencies.
+5. Keep typed task/tool events and the action journal as our audit trail; never replay a side-effecting tool call merely because an event stream is replayed.
+
+No substantial OpenHands source code is copied by this review. If code is copied later, preserve the OpenHands MIT notice and record exact source paths and commit.
+
 ## Architectural fit
 
 Alice Agent's task graph, durable state, fresh-context-per-subtask rule, bounded retries, verification and side-effect journal remain the orchestration authority.
@@ -74,8 +119,8 @@ External components should be integrated behind narrow adapters:
 ## First integration order
 
 1. **Research capability:** source review completed. Implement the narrow research workflow described above, starting with structured source records and a search/read tool adapter. Avoid importing the archived framework.
-2. **Browser capability:** prototype Browser Use as an optional extra. Keep browser installation out of the base package and route consequential actions through Alice Agent's approval and action-journal mechanisms.
-3. **Execution/tooling:** inspect OpenHands SDK packages individually for reusable tools, workspace abstractions and event patterns. Prefer a small package/module over adopting its entire server stack.
+2. **Execution workspace:** the OpenHands review supports defining a small workspace protocol and later adding an isolated backend. Do not adopt its SDK/server; preserve the Python 3.11 target for now.
+3. **Browser capability:** prototype Browser Use as an optional extra. Keep browser installation out of the base package and route consequential actions through Alice Agent's approval and action-journal mechanisms.
 4. **Context operations:** review Hermes and OpenClaw implementations for concrete pruning, compaction and recovery code only when a current Alice Agent requirement calls for it.
 
 ## Reuse checklist
