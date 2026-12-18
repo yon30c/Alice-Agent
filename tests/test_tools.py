@@ -154,5 +154,41 @@ class ToolExecutorTests(unittest.TestCase):
         )
 
 
+    def test_tool_result_exposes_a_structured_observation(self):
+        from alice_agent.tools import ToolResult
+
+        observation = ToolResult(
+            tool_name="read_file",
+            success=True,
+            output={"content": "hello"},
+            action_id="action-123",
+        ).to_observation()
+
+        self.assertEqual(observation, {
+            "type": "observation",
+            "action_id": "action-123",
+            "tool_name": "read_file",
+            "status": "succeeded",
+            "output": {"content": "hello"},
+            "error_category": None,
+            "error_message": None,
+            "replayed": False,
+        })
+
+    def test_uncertain_tool_result_is_not_reported_as_a_normal_failure(self):
+        from alice_agent.tools import ToolResult
+
+        observation = ToolResult(
+            tool_name="external_write",
+            success=False,
+            error_category="unknown_side_effect",
+            error_message="outcome uncertain",
+            action_id="action-456",
+        ).to_observation()
+
+        self.assertEqual(observation["status"], "unknown")
+        self.assertEqual(observation["action_id"], "action-456")
+
+
 if __name__ == "__main__":
     unittest.main()
