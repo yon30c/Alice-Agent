@@ -190,7 +190,10 @@ class ToolExecutor:
                             self.journal.finish_tool_invocation(
                                 invocation.id, status="unknown",
                                 error_category=type(exc).__name__,
-                                error_message="Handler raised after invocation began; external effect may have occurred",
+                                error_message=(
+                                    f"{type(exc).__name__}: {str(exc).strip()}"[:1000]
+                                    or type(exc).__name__
+                                ),
                             )
                         except Exception:
                             pass
