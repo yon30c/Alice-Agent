@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 import json
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Protocol
 
 
 class ToolPermission(StrEnum):
@@ -117,13 +117,31 @@ class ToolRegistry:
         return tuple(self._tools.values())
 
 
+class ActionJournal(Protocol):
+    def start_tool_invocation(
+        self, objective_id: str, task_id: str, attempt_id: str,
+        tool_name: str, arguments: dict[str, Any],
+    ) -> Any: ...
+    def finish_tool_invocation(
+        self, invocation_id: str, *, status: str, output: Any = None,
+        error_category: str | None = None, error_message: str | None = None,
+    ) -> None: ...
+
+
 class ToolExecutor:
     """Validate and invoke one registered tool; never retries side effects."""
 
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(
+        self, registry: ToolRegistry, journal: ActionJournal | None = None
+    ) -> None:
         self.registry = registry
+        self.journal = journal
 
-    def execute(self, call: ToolCall, *, approved: bool = False) -> ToolResult:
+    def execute(
+        self, call: ToolCall, *, approved: bool = False,
+        objective_id: str | None = None, task_id: str | None = None,
+        attempt_id: str | None = None,
+    ) -> ToolResult:
         try:
             definition = self.validate(call)
             if definition.permission != ToolPermission.READ_ONLY and approved is not True:
@@ -131,9 +149,37 @@ class ToolExecutor:
                     f"Tool '{call.name}' requires explicit approval "
                     f"for permission '{definition.permission.value}'"
                 )
-            output = definition.handler(dict(call.arguments))
-            # Tool outputs must be serializable so they can be persisted safely.
-            json.dumps(output, ensure_ascii=False, allow_nan=False)
+            invocation = None
+            if self.journal is not None:
+                if not all((objective_id, task_id, attempt_id)):
+                    raise ToolError("Durable journal requires objective, task, and attempt IDs")
+                invocation = self.journal.start_tool_invocation(
+                    objective_id, task_id, attempt_id, call.name, call.arguments
+                )
+            try:
+                output = definition.handler(dict(call.arguments))
+            except Exception as exc:
+                if invocation is not None:
+                    self.journal.finish_tool_invocation(
+                        invocation.id, status="failed",
+                        error_category=type(exc).__name__,
+                        error_message=str(exc).strip()[:1000] or type(exc).__name__,
+                    )
+                raise
+            try:
+                json.dumps(output, ensure_ascii=False, allow_nan=False)
+            except (TypeError, ValueError) as exc:
+                if invocation is not None:
+                    self.journal.finish_tool_invocation(
+                        invocation.id, status="unknown",
+                        error_category=type(exc).__name__,
+                        error_message="Handler returned a non-serializable result; side effect may have occurred",
+                    )
+                raise
+            if invocation is not None:
+                self.journal.finish_tool_invocation(
+                    invocation.id, status="succeeded", output=output
+                )
             return ToolResult(tool_name=call.name, success=True, output=output)
         except Exception as exc:
             return ToolResult(
