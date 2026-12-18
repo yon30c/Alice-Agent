@@ -41,7 +41,7 @@ repeat another task, or produce administrative reports.
 Use dependencies only when a child genuinely needs another child's
 output before it can execute. Keep independent children dependency-free.
 
-Prefer a small number of useful children over artificial decomposition.
+Create no more than six child tasks. Never create a child that produces, structures, assembles, edits, or writes the same final deliverable requested by the parent; that work belongs exclusively to the parent. Prefer fewer useful children over artificial decomposition.
 """
 
         modified_request = ModelRequest(
