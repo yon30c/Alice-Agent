@@ -50,26 +50,15 @@ WORKER_RESPONSE_SCHEMA = {
 }
 
 TOOL_WORKER_RESPONSE_SCHEMA = {
-    "oneOf": [
-        {
-            "type": "object",
-            "properties": {
-                "type": {"const": "tool_call"},
-                "name": {"type": "string"},
-                "arguments": {"type": "object"},
-            },
-            "required": ["type", "name", "arguments"],
-        },
-        {
-            "type": "object",
-            "properties": {
-                "type": {"const": "final"},
-                "result": {"type": "string"},
-                "artifacts": WORKER_RESPONSE_SCHEMA["properties"]["artifacts"],
-            },
-            "required": ["type", "result", "artifacts"],
-        },
-    ]
+    "type": "object",
+    "properties": {
+        "type": {"type": "string", "enum": ["tool_call", "final"]},
+        "name": {"type": "string"},
+        "arguments": {"type": "object"},
+        "result": {"type": "string"},
+        "artifacts": WORKER_RESPONSE_SCHEMA["properties"]["artifacts"],
+    },
+    "required": ["type"],
 }
 
 VERIFIER_RESPONSE_SCHEMA = {
