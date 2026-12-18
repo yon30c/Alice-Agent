@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .tools import ToolDefinition, ToolPermission, ToolRegistry
+from .tools import ToolDefinition, ToolError, ToolPermission, ToolRegistry
 
 
 MAX_FILE_BYTES = 1_000_000
@@ -112,7 +112,7 @@ class Workspace:
         content = self.read_file(path)
         occurrences = content.count(old_text)
         if occurrences != 1:
-            raise ValueError(
+            raise ToolError(
                 f"edit requires exactly one match; found {occurrences}"
             )
         updated = content.replace(old_text, new_text, 1)
