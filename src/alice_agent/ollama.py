@@ -128,6 +128,11 @@ class OllamaProvider:
                     request_options["num_predict"] = settings["max_tokens"]
                 if "stop_sequences" in settings:
                     request_options["stop"] = settings["stop_sequences"]
+                extra_body = settings.get("extra_body")
+                if isinstance(extra_body, Mapping):
+                    extra_options = extra_body.get("options")
+                    if isinstance(extra_options, Mapping):
+                        request_options.update(extra_options)
 
                 response = self.generate(ModelRequest(
                     system_prompt="",

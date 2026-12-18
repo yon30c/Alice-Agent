@@ -281,7 +281,11 @@ class ModelWorker:
                 options={"repeat_penalty": 1.1},
             )
             if self.agent_model is not None:
-                agent = Agent(self.agent_model, output_type=_WorkerOutput, instructions=request.system_prompt)
+                agent = Agent(
+                    self.agent_model, output_type=_WorkerOutput,
+                    instructions=request.system_prompt,
+                    model_settings={"extra_body": {"options": {"repeat_penalty": 1.1}}},
+                )
                 data = agent.run_sync(request.user_prompt).output.model_dump()
             else:
                 data = _json_object(self.provider.generate(request).content, "Worker")
@@ -401,6 +405,7 @@ class ModelWorker:
                 output_type=_WorkerOutput,
                 instructions=system_prompt,
                 tools=agent_tools,
+                model_settings={"extra_body": {"options": {"repeat_penalty": 1.1}}},
                 retries=1,
             )
             user_prompt = json.dumps({
