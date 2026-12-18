@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Mapping, Protocol
+from typing import Any, Mapping, Protocol
+
+
+@dataclass(frozen=True)
+class ModelToolCall:
+    name: str
+    arguments: dict[str, Any]
+    call_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -13,12 +20,15 @@ class ModelRequest:
     response_format: str | Mapping[str, object] = "text"
     metadata: tuple[tuple[str, str], ...] = ()
     options: Mapping[str, object] = field(default_factory=dict)
+    messages: tuple[Mapping[str, Any], ...] = ()
+    tools: tuple[Mapping[str, Any], ...] = ()
 
 
 @dataclass(frozen=True)
 class ModelResponse:
     content: str
     metadata: tuple[tuple[str, str], ...] = ()
+    tool_calls: tuple[ModelToolCall, ...] = ()
 
 
 class ModelProvider(Protocol):
