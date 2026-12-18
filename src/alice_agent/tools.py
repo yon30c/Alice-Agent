@@ -41,6 +41,21 @@ class ToolResult:
     output: Any = None
     error_category: str | None = None
     error_message: str | None = None
+    action_id: str | None = None
+    replayed: bool = False
+
+    def to_observation(self) -> dict[str, Any]:
+        """Return the stable, model-visible observation for this action."""
+        return {
+            "type": "observation",
+            "action_id": self.action_id,
+            "tool_name": self.tool_name,
+            "status": "succeeded" if self.success else "failed",
+            "output": self.output,
+            "error_category": self.error_category,
+            "error_message": self.error_message,
+            "replayed": self.replayed,
+        }
 
 
 class UncertainToolOutcome(RuntimeError):
@@ -150,6 +165,7 @@ class ToolExecutor:
         objective_id: str | None = None, task_id: str | None = None,
         attempt_id: str | None = None,
     ) -> ToolResult:
+        invocation_id: str | None = None
         try:
             definition = self.validate(call)
             if definition.permission != ToolPermission.READ_ONLY and approved is not True:
@@ -171,6 +187,7 @@ class ToolExecutor:
                     return ToolResult(
                         tool_name=call.name, success=True,
                         output=json.loads(reusable.output) if reusable.output is not None else None,
+                        action_id=reusable.id, replayed=True,
                     )
             if (
                 self.journal is not None
@@ -181,6 +198,7 @@ class ToolExecutor:
                 invocation = self.journal.start_tool_invocation(
                     objective_id, task_id, attempt_id, call.name, call.arguments
                 )
+                invocation_id = invocation.id
             try:
                 output = definition.handler(dict(call.arguments))
             except Exception as exc:
@@ -238,7 +256,10 @@ class ToolExecutor:
                     raise UncertainToolOutcome(
                         "Tool completed but its outcome could not be journaled"
                     ) from exc
-            return ToolResult(tool_name=call.name, success=True, output=output)
+            return ToolResult(
+                tool_name=call.name, success=True, output=output,
+                action_id=invocation_id,
+            )
         except Exception as exc:
             return ToolResult(
                 tool_name=call.name,
@@ -248,6 +269,7 @@ class ToolExecutor:
                     else type(exc).__name__
                 ),
                 error_message=str(exc).strip()[:1000] or type(exc).__name__,
+                action_id=invocation_id,
             )
 
     def validate(self, call: ToolCall) -> ToolDefinition:
