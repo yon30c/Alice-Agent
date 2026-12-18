@@ -130,7 +130,7 @@ class ModelToolLoopTests(unittest.TestCase):
         response = json.dumps({
             "type": "tool_call",
             "name": "add",
-            "arguments": {"left": 1, "right": 2},
+            "arguments": {"left": 1},
         })
         provider = FakeModelProvider([response, response])
         registry, _ = build_fake_tool_registry()
