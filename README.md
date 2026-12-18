@@ -44,7 +44,7 @@ The first runtime foundation is in place:
 - A deterministic fake provider that records requests for isolation tests.
 - Durable execution-attempt records, including attempt number, status, output, failure category, concise error, and timestamps.
 - Bounded worker/verifier retries with a fresh context per attempt and only concise prior failure notes carried forward.
-- Interrupted in-flight attempts are marked interrupted during recovery and the task is returned to pending.
+- Interrupted in-flight attempts are marked interrupted during recovery; tasks without tool activity return to pending, while tasks with tool activity are blocked for reconciliation.
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 - An explicit tool registry/executor with argument validation, structured results, and approval gates for write/destructive capabilities.
 - Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
