@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,7 +63,7 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
 
         ModelWorker(provider).execute(context)
 
-        payload = __import__("json").loads(provider.requests[0].user_prompt)
+        payload = json.loads(provider.requests[0].user_prompt)
         self.assertEqual(
             payload["previous_failures"],
             ["Attempt 1 (verification): Actual code was missing."],
