@@ -46,7 +46,11 @@ class OllamaProvider:
         }
         if request.response_format == "json":
             payload["format"] = "json"
-        elif request.response_format != "text":
+        elif request.response_format == "text":
+            pass
+        elif isinstance(request.response_format, Mapping):
+            payload["format"] = dict(request.response_format)
+        else:
             raise ValueError(
                 f"Unsupported response format: {request.response_format}"
             )
