@@ -58,6 +58,7 @@ class ModelDecomposer:
                 "For genuine ordering requirements between child tasks, express "
                 "dependencies using the other children’s keys. Independent tasks "
                 "must have empty dependency arrays. "
+                "Create no more than six child tasks. Never create a child that produces, structures, assembles, edits, or writes the same final deliverable requested by the parent; that work belongs exclusively to the parent. " +
                 "Return only JSON matching this structure: "
                 '{"should_decompose": boolean, "tasks": [{"key": string, '
                 '"title": string, "description": string, '
