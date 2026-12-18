@@ -366,12 +366,17 @@ class SQLiteStore:
                     "SELECT id FROM execution_attempts WHERE task_id = ? AND status = 'running'",
                     (row["id"],),
                 ).fetchall()
+                has_tool_activity = False
                 for attempt_row in interrupted_attempts:
                     invocation_rows = db.execute(
-                        "SELECT id FROM tool_invocations WHERE attempt_id = ? AND status = 'running'",
+                        "SELECT id, status FROM tool_invocations WHERE attempt_id = ?",
                         (attempt_row["id"],),
                     ).fetchall()
+                    if invocation_rows:
+                        has_tool_activity = True
                     for invocation in invocation_rows:
+                        if invocation["status"] != "running":
+                            continue
                         db.execute(
                             """UPDATE tool_invocations SET status = 'unknown',
                                 error_category = 'interrupted',
@@ -391,13 +396,17 @@ class SQLiteStore:
                     WHERE task_id = ? AND status = 'running'""",
                     (row["id"],),
                 )
+                recovered_status = (
+                    TaskStatus.BLOCKED if has_tool_activity else TaskStatus.PENDING
+                )
                 db.execute(
                     "UPDATE tasks SET status = ? WHERE id = ?",
-                    (TaskStatus.PENDING.value, row["id"]),
+                    (recovered_status.value, row["id"]),
                 )
                 self._event(
                     db, objective_id, row["id"], "task_recovered",
-                    {"status": TaskStatus.PENDING.value},
+                    {"status": recovered_status.value,
+                     "reason": "tool_activity_requires_reconciliation" if has_tool_activity else "interrupted"},
                 )
         return len(rows)
 
@@ -497,7 +506,7 @@ class SQLiteStore:
             TaskStatus.PENDING: {TaskStatus.READY, TaskStatus.RUNNING, TaskStatus.CANCELLED},
             TaskStatus.READY: {TaskStatus.PENDING, TaskStatus.RUNNING, TaskStatus.CANCELLED},
             TaskStatus.RUNNING: {
-                TaskStatus.PENDING, TaskStatus.NEEDS_DECOMPOSITION,
+                TaskStatus.PENDING, TaskStatus.BLOCKED, TaskStatus.NEEDS_DECOMPOSITION,
                 TaskStatus.VERIFYING, TaskStatus.FAILED,
             },
             TaskStatus.VERIFYING: {
@@ -643,6 +652,16 @@ class SQLiteStore:
                 {"invocation_id": invocation_id, "status": status,
                  "tool_name": row["tool_name"], "error_category": error_category},
             )
+
+    def get_tool_invocations_for_attempt(
+        self, attempt_id: str
+    ) -> list[ToolInvocation]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM tool_invocations WHERE attempt_id = ? ORDER BY started_at, rowid",
+                (attempt_id,),
+            ).fetchall()
+        return [self._tool_invocation_from_row(row) for row in rows]
 
     def get_tool_invocations(self, task_id: str) -> list[ToolInvocation]:
         with self._connect() as db:
