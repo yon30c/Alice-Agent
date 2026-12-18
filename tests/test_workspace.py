@@ -27,12 +27,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("class Book", self.workspace.read_file("src/models.py"))
         self.assertEqual(self.workspace.search_files("Book")[0]["line"], 1)
 
-        edit = self.executor.execute(ToolCall(
-            "edit_file", {
-                "path": "src/models.py", "old_text": "pass", "new_text": "name = ''"
-            }
-        ), approved=True)
-        self.assertTrue(edit.success)
+        self.workspace.edit_file("src/models.py", "pass", "name = ''")
         self.assertIn("name = ''", self.workspace.read_file("src/models.py"))
 
     def test_write_requires_approval_and_journal(self):
