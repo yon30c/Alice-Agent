@@ -162,7 +162,9 @@ class PydanticAINativeAdapterTests(unittest.TestCase):
             ModelResponse("", tool_calls=(
                 ModelToolCall("echo", {"value": "native"}, "call-1"),
             )),
-            ModelResponse('{"answer": "done"}'),
+            ModelResponse("", tool_calls=(
+                ModelToolCall("final_result", {"answer": "done"}, "call-2"),
+            )),
         ]
         requests = []
 
@@ -188,8 +190,15 @@ class PydanticAINativeAdapterTests(unittest.TestCase):
         self.assertEqual(result.output.answer, "done")
         self.assertEqual(calls, ["native"])
         self.assertEqual(len(requests), 2)
-        self.assertEqual(requests[0].response_format["type"], "object")
-        self.assertEqual(requests[0].tools[0]["function"]["name"], "echo")
+        # PydanticAI 2.77 uses an output tool when regular tools are present.
+        # Ollama receives both tools; response_format therefore remains text.
+        self.assertEqual(requests[0].response_format, "text")
+        tools = {
+            item["function"]["name"]: item["function"]
+            for item in requests[0].tools
+        }
+        self.assertIn("echo", tools)
+        self.assertEqual(tools["final_result"]["parameters"]["properties"]["answer"]["type"], "string")
         self.assertEqual(requests[1].messages[-1]["role"], "tool")
         self.assertEqual(requests[1].messages[-1]["tool_name"], "echo")
 
