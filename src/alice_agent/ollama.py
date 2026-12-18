@@ -1,4 +1,4 @@
-"""Ollama model configuration with a legacy stateless /api/chat adapter."""
+"""Native Ollama /api/chat transport and PydanticAI model bridge."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .providers import ModelRequest, ModelResponse, ModelToolCall
 
 
 class OllamaProvider:
-    """Configure a fresh PydanticAI Ollama model; retain generate() for test fakes."""
+    """Expose native Ollama chat as a PydanticAI FunctionModel."""
 
     def __init__(
         self,
@@ -40,7 +40,6 @@ class OllamaProvider:
             from pydantic_ai.messages import (
                 ModelRequest as AgentModelRequest,
                 ModelResponse as AgentModelResponse,
-                InstructionPart,
                 RetryFeedbackPart,
                 RetryPromptPart,
                 SystemPromptPart,
@@ -57,7 +56,7 @@ class OllamaProvider:
                 for message in messages:
                     if isinstance(message, AgentModelRequest):
                         for part in message.parts:
-                            if isinstance(part, (SystemPromptPart, InstructionPart)):
+                            if isinstance(part, SystemPromptPart):
                                 native_messages.append({"role": "system", "content": part.content})
                             elif isinstance(part, UserPromptPart):
                                 prompt = part.content
