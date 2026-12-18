@@ -23,8 +23,10 @@ class WorkspaceTests(unittest.TestCase):
             "src/models.py", "class Book:\n    pass\n"
         )
         self.assertEqual(self.workspace.list_files(), ["src/models.py"])
+        self.assertEqual(self.workspace.list_files(""), ["src/models.py"])
         self.assertIn("class Book", self.workspace.read_file("src/models.py"))
         self.assertEqual(self.workspace.search_files("Book")[0]["line"], 1)
+        self.assertEqual(self.workspace.search_files("Book", ""), self.workspace.search_files("Book"))
 
         self.workspace.edit_file("src/models.py", "pass", "name = ''")
         self.assertIn("name = ''", self.workspace.read_file("src/models.py"))
