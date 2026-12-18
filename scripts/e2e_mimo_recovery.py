@@ -8,6 +8,7 @@ During resume, press Ctrl+C while a WORKER GENERATION is in progress.
 The running attempt remains durable and is recovered as interrupted next time.
 """
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -16,7 +17,9 @@ from alice_agent.ollama import OllamaProvider
 from alice_agent.model_roles import ModelDecomposer, ModelWorker, ModelVerifier
 from alice_agent.runtime import SequentialRunner
 
-DATABASE = Path("alice-agent-mimo-recovery.sqlite3")
+DATABASE = Path(os.environ.get(
+    "ALICE_AGENT_E2E_DATABASE", "alice-agent-mimo-recovery.sqlite3"
+))
 OBJECTIVE_TITLE = "E2E recovery with real MiMo"
 INVALID_RESPONSE = Path("alice-agent-worker-invalid-response.txt")
 
