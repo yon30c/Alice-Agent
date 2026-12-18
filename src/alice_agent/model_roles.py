@@ -18,7 +18,7 @@ from .response_schemas import (
     WORKER_RESPONSE_SCHEMA,
 )
 from .runtime import TaskOutput, Verification, WorkerContext
-from .tools import ToolCall, ToolDefinition, ToolError, ToolExecutor, ToolPermission
+from .tools import ToolCall, ToolDefinition, ToolError, ToolExecutor, ToolPermission, ToolResult
 
 
 
