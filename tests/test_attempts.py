@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
+from alice_agent.core import Artifact, Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.runtime import (
     SequentialRunner, TaskOutput, Verification, WorkerContext,
 )
@@ -122,9 +122,7 @@ class AttemptLifecycleTests(unittest.TestCase):
                 number = len(self.calls)
                 return TaskOutput(
                     f"Result from attempt {number}",
-                    ( __import__("alice_agent.core", fromlist=["Artifact"]).Artifact(
-                        context.task.id, f"artifact-{number}", f"content-{number}"
-                    ),),
+                    (Artifact(context.task.id, f"artifact-{number}", f"content-{number}"),),
                 )
 
         with tempfile.TemporaryDirectory() as directory:
