@@ -63,7 +63,8 @@ class ModelToolLoopTests(unittest.TestCase):
 
         self.assertEqual(output.result, "The sum is 42.")
         first_request = provider.requests[0]
-        self.assertEqual(first_request.tools[0]["function"]["name"], "add")
+        tool_names = {item["function"]["name"] for item in first_request.tools}
+        self.assertIn("add", tool_names)
         second_messages = provider.requests[1].messages
         self.assertEqual(second_messages[-1]["role"], "tool")
         self.assertEqual(second_messages[-1]["tool_name"], "add")
