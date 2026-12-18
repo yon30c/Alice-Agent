@@ -96,5 +96,63 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+    def test_write_handler_failure_preserves_original_error_in_journal(self):
+        from types import SimpleNamespace
+        from alice_agent.tools import ToolDefinition, ToolPermission, ToolRegistry
+
+        class Journal:
+            def __init__(self):
+                self.finished = None
+
+            def find_reusable_tool_invocation(self, task_id, tool_name, arguments):
+                return None
+
+            def start_tool_invocation(
+                self, objective_id, task_id, attempt_id, tool_name, arguments
+            ):
+                return SimpleNamespace(id="invocation-1")
+
+            def finish_tool_invocation(
+                self, invocation_id, *, status, output=None,
+                error_category=None, error_message=None,
+            ):
+                self.finished = {
+                    "invocation_id": invocation_id,
+                    "status": status,
+                    "error_category": error_category,
+                    "error_message": error_message,
+                }
+
+        registry = ToolRegistry()
+
+        def broken(_arguments):
+            raise ValueError("edit requires exactly one match; found 0")
+
+        registry.register(ToolDefinition(
+            name="edit",
+            description="Fails with a predictable write error.",
+            input_schema={"type": "object", "properties": {}},
+            handler=broken,
+            permission=ToolPermission.WRITE,
+        ))
+        journal = Journal()
+        result = ToolExecutor(registry, journal).execute(
+            ToolCall("edit", {}),
+            approved=True,
+            objective_id="objective-1",
+            task_id="task-1",
+            attempt_id="attempt-1",
+        )
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_category, "unknown_side_effect")
+        self.assertEqual(journal.finished["status"], "unknown")
+        self.assertEqual(journal.finished["error_category"], "ValueError")
+        self.assertEqual(
+            journal.finished["error_message"],
+            "ValueError: edit requires exactly one match; found 0",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
