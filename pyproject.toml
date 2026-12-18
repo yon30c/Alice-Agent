@@ -8,7 +8,7 @@ version = "0.1.0"
 description = "A persistent task-graph engine with disposable model contexts."
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [\n    "pydantic-ai-slim[openai]==2.77.0",\n]
 
 [project.scripts]
 alice-agent = "alice_agent.cli:main"

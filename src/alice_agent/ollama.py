@@ -31,6 +31,33 @@ class OllamaProvider:
         self.timeout = timeout
         self.options = dict(options or {})
         self.keep_alive = keep_alive
+        self._agent_model = None
+
+    @property
+    def agent_model(self):
+        """Build the PydanticAI Ollama model using the proven OpenAI-compatible endpoint."""
+        if self._agent_model is None:
+            from pydantic_ai.models.ollama import OllamaModel
+            from pydantic_ai.providers.ollama import OllamaProvider as PydanticOllamaProvider
+
+            options = dict(self.options)
+            max_tokens = options.pop("num_predict", None)
+            extra_body: dict[str, object] = {}
+            if options:
+                extra_body["options"] = options
+            if self.keep_alive is not None:
+                extra_body["keep_alive"] = self.keep_alive
+            settings: dict[str, object] = {"timeout": self.timeout}
+            if max_tokens is not None:
+                settings["max_tokens"] = max_tokens
+            if extra_body:
+                settings["extra_body"] = extra_body
+            self._agent_model = OllamaModel(
+                self.model,
+                provider=PydanticOllamaProvider(base_url=f"{self.base_url}/v1"),
+                settings=settings,
+            )
+        return self._agent_model
 
     def generate(self, request: ModelRequest) -> ModelResponse:
         messages = (
