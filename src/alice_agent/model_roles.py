@@ -8,7 +8,7 @@ from typing import Any, Callable
 from .core import Artifact, Task
 from .providers import ModelProvider, ModelRequest
 from .runtime import TaskOutput, Verification, WorkerContext
-from .tools import ToolCall, ToolDefinition, ToolExecutor, ToolPermission
+from .tools import ToolCall, ToolDefinition, ToolError, ToolExecutor, ToolPermission
 
 
 def _json_object(content: str, role: str) -> dict[str, Any]:
@@ -187,14 +187,19 @@ class ModelWorker:
             if not isinstance(name, str) or not isinstance(arguments, dict):
                 raise ValueError("Worker tool call has invalid name or arguments")
 
-            definition = self.tool_executor.registry.get(name)
-            approved = (
-                definition.permission == ToolPermission.READ_ONLY
-                or (
-                    self.tool_approval is not None
-                    and self.tool_approval(definition, arguments)
+            approved = False
+            try:
+                definition = self.tool_executor.registry.get(name)
+            except ToolError:
+                definition = None
+            if definition is not None:
+                approved = (
+                    definition.permission == ToolPermission.READ_ONLY
+                    or (
+                        self.tool_approval is not None
+                        and self.tool_approval(definition, arguments)
+                    )
                 )
-            )
             result = self.tool_executor.execute(
                 ToolCall(name=name, arguments=arguments), approved=approved
             )
