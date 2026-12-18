@@ -12,7 +12,7 @@ Review date: 2026-12-17
 | [Hermes Agent](https://github.com/NousResearch/hermes-agent) | MIT | Toolsets, browser integration, skills, context pruning and operational recovery | Reuse targeted modules/patterns where dependencies and boundaries fit. Avoid importing the complete application. |
 | [Open Deep Research](https://github.com/langchain-ai/open_deep_research) | MIT | Research brief, supervisor/researcher workflow, search-provider integration, evidence compression and report synthesis | Strong reference for a dedicated research capability. Source reviewed at commit 1b7d2e80db9faa586165c60e09096dbbfd483a64. Repository is archived; do not adopt its full runtime. Reimplement/adapt the useful workflow behind Alice Agent's task, tool and artifact contracts. |
 | [Browser Use](https://github.com/browser-use/browser-use) | MIT | CDP browser control, persistent Python REPL, domain guards, browser lifecycle and recovery | Source reviewed at commit 68dd14f0b5203a086dac0f50acee6b3322e4bd7f. Do not adopt its agent/runtime; evaluate browser-harness separately as an optional low-level browser adapter if/when browser capability is implemented. |
-| [OpenClaw](https://github.com/openclaw/openclaw) | Not revalidated in this review | Session persistence, compaction and context lifecycle | Continue architectural review; do not copy code until the exact license and source files are checked. |
+| [OpenClaw](https://github.com/openclaw/openclaw) | MIT, checked in LICENSE and package.json | Append-only SQLite transcript, checkpoint compaction, tool-result pruning and recovery guards | Source reviewed at commit d2c150f41f283dbf61ed607a078d6971a3413147. Strong architectural reference; do not import its TypeScript runtime into this Python project. Port only narrowly scoped algorithms if a concrete need appears. |
 
 ## Open Deep Research: source-code review
 
@@ -201,6 +201,55 @@ Keep these options open for a future browser capability:
 
 No Browser Use or browser-harness source code is copied and no dependency is added by this review. If code is copied later, preserve the applicable MIT notice and record the exact source path and commit. Browser Use's own hosted service, credentials, API terms and external sites are separate from the open-source license.
 
+## OpenClaw: session persistence, compaction and recovery review
+
+Reviewed upstream openclaw/openclaw at commit d2c150f41f283dbf61ed607a078d6971a3413147 (the inspected main head). The repository LICENSE and package.json both identify MIT; the license notice names OpenClaw Foundation (2026). The review covered:
+
+- docs/concepts/compaction.md and docs/concepts/session-pruning.md
+- docs/reference/session-management-compaction/store.md, schema.md, compaction.md, maintenance.md, and housekeeping.md
+- docs/reference/transcript-hygiene.md
+- src/agents/compaction-planning.ts, compaction-replay.ts, compaction-usage.ts, context-pressure.ts, and context-window-guard.ts
+- src/agents/embedded-agent-runner/compact.ts, compact.runtime.ts, history.ts, and replay-history.ts
+- src/config/sessions/session-accessor.sqlite-compaction.ts, session-accessor.sqlite-compaction-runtime.ts, session-accessor.sqlite-active-context.ts, and session-accessor.sqlite-active-events.ts
+- src/auto-reply/reply/history.ts and agent-runner-context-recovery.ts
+- LICENSE and package.json
+
+### What is worth reusing
+
+1. **Separate mutable session metadata from the durable transcript.** OpenClaw stores the current session mapping/counters separately from append-only transcript events. The transcript is tree-structured, with parent links and an active branch. This separates mutable routing/counters from the historical record.
+2. **Compaction is a durable context projection, not transcript deletion.** A checkpoint is appended to the transcript with a cut-point (firstKeptEntryId); later model requests use that checkpoint plus the retained tail. The full history remains available for exact lookup. This matches Alice-Agent's principle that durable state/artifacts outlive any model context.
+3. **Preserve exact evidence and provenance in checkpoints.** The checkpoint has fixed sections for goal, pending asks, in-progress work, next steps, completed work, decisions, constraints, exact identifiers and unverified claims. User messages can be quoted verbatim and cited by message identity. Previous checkpoints are updated while retaining unchanged information; old completed items are the first candidates for removal when the budget is exceeded.
+4. **Protect structural boundaries.** The compaction cut point is adjusted so assistant tool calls remain paired with their results. The retained tail is not summarized. If the active branch changes or earlier history is edited while a checkpoint is being generated, the stale checkpoint is rejected rather than applied.
+5. **Prune tool output without destroying the source record.** Session pruning changes a model-facing projection, not the original transcript. It keeps the first/last portions of large results, can replace very old results with explicit placeholders, and persists projection deltas/checkpoints so the same bytes are replayed after restart. It protects the current turn and recent assistant turns.
+6. **Recover only at safe boundaries.** Context maintenance waits for active tool work to settle. The runtime checks pending calls, started/completed tool lifecycle counts, asynchronous activity, parked runs and approval prompts before treating a boundary as safe. Overflow recovery compacts once and retries once; a second failure is surfaced rather than entering an unbounded loop.
+7. **Make transcript writes conditional on ownership.** The SQLite compaction append checks the selected session/store identity and writer/lifecycle fences, then appends the checkpoint and updates session metadata in a transaction. This protects against stale workers writing into a replaced or superseded session.
+8. **Keep replay sanitization provider-specific and non-destructive.** Stored transcript events remain authoritative; provider-specific tool-call repair, ordering and unsupported-content cleanup are applied to the outbound model projection. Failed attempts retain their original diagnostic facts even when incomplete frames are omitted from replay.
+
+### What should not be copied as-is
+
+- **The implementation is TypeScript/Node, not Python.** Its modules depend on OpenClaw-specific runtime types, plugin lifecycle, provider adapters, session controllers, worker ownership and database abstractions. Directly importing those modules is not compatible with Alice-Agent's Python 3.11+ runtime.
+- **The session subsystem is far beyond our current scope.** It includes multiple SQLite schemas, transcript projections, branch/fork semantics, background workers, cold storage, archives, migration compatibility, provider-specific replay and extensive lifecycle fencing. Recreating this whole subsystem would be needless complexity for our task runner.
+- **Do not copy the full compaction runtime.** It coordinates model selection/fallback, plugin hooks, authentication, CLI backends, context engines, session ownership, cancellation, metrics and provider-specific behavior. Alice-Agent needs a small checkpoint operation over its own task/artifact/event model, not a second chat-session runtime.
+- **Do not conflate chat history with task state.** OpenClaw's transcript reconstructs a conversation. Alice-Agent's authoritative records are objectives, task dependencies, attempts, artifacts, events and the side-effect journal. A checkpoint can help a future task understand context, but it must never replace a completed task result or action receipt.
+- **Its thresholds are product-specific.** Token percentages, history byte/entry limits, cache-TTL pruning, model-specific behavior and retention policies are tuned for a multi-channel chat gateway. They should not be copied as universal defaults for independent task attempts.
+- **MIT does not remove attribution obligations.** Any substantial code copied from OpenClaw must retain its copyright and full MIT notice. Dependencies and separately hosted services still require their own license/terms review.
+
+### Integration decision
+
+Do **not** add OpenClaw as a dependency and do **not** port its session store, gateway, provider replay or compaction runtime wholesale.
+
+Carry forward these focused design decisions:
+
+1. Keep task state and conversation/context artifacts separate. Alice-Agent's SQLite task graph and action journal remain the source of truth.
+2. If task context eventually needs compaction, store a versioned checkpoint as a separate artifact/event with explicit source IDs and a bounded retained tail. Never delete the underlying task results or evidence to make room.
+3. Preserve tool-call/result pairing and side-effect receipts whenever context is shortened. Large outputs should become durable artifacts with concise excerpts and stable retrieval references, not disappear.
+4. Run context maintenance only between settled tool batches. Never compact/retry while a consequential action has an unknown outcome or while an approval/async operation is active.
+5. Use bounded recovery: one safe compaction/retry attempt, then surface a typed failure for the planner to handle.
+6. Add ownership/version checks around persistence so a stale worker cannot overwrite a newer task/session state.
+7. Apply provider-specific normalization only to the model request projection; preserve original persisted records for audit and recovery.
+
+No OpenClaw source code is copied and no dependency is added by this review. Its MIT license permits reuse subject to preserving the required notice; a future code-copy decision should identify exact files and include the OpenClaw Foundation copyright/license notice. The current choice is to port a few algorithms only if implementation needs justify the translation to Python.
+
 ## Architectural fit
 
 Alice Agent's task graph, durable state, fresh-context-per-subtask rule, bounded retries, verification and side-effect journal remain the orchestration authority.
@@ -217,7 +266,7 @@ External components should be integrated behind narrow adapters:
 1. **Research capability:** source review completed. Implement the narrow research workflow described above, starting with structured source records and a search/read tool adapter. Avoid importing the archived framework.
 2. **Execution workspace:** the OpenHands review supports defining a small workspace protocol and later adding an isolated backend. Do not adopt its SDK/server; preserve the Python 3.11 target for now.
 3. **Browser capability:** source review completed. If browser automation becomes a concrete requirement, evaluate browser-harness as an optional CDP adapter against a small native implementation; do not adopt Browser Use's agent/REPL runtime.
-4. **Context operations:** Hermes review completed. Review OpenClaw implementations for concrete pruning, compaction and recovery code only when a current Alice Agent requirement calls for it.
+4. **Context operations:** OpenClaw and Hermes reviews completed. Use their findings when context/checkpoint functionality is implemented; port only small, independently useful algorithms, not either project's session/runtime subsystem.
 
 ## Reuse checklist
 
