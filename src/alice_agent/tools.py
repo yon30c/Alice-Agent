@@ -184,6 +184,17 @@ class ToolExecutor:
             try:
                 output = definition.handler(dict(call.arguments))
             except Exception as exc:
+                if isinstance(exc, ToolError):
+                    if invocation is not None:
+                        try:
+                            self.journal.finish_tool_invocation(
+                                invocation.id, status="failed",
+                                error_category=type(exc).__name__,
+                                error_message=str(exc).strip()[:1000],
+                            )
+                        except Exception:
+                            pass
+                    raise
                 if definition.permission != ToolPermission.READ_ONLY:
                     if invocation is not None:
                         try:
