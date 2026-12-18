@@ -20,7 +20,7 @@ class WorkspaceTests(unittest.TestCase):
 
     def test_create_list_read_search_and_edit_files(self):
         self.workspace.write_file(
-            "src/models.py", "class Book:\\n    pass\\n"
+            "src/models.py", "class Book:\n    pass\n"
         )
         self.assertEqual(self.workspace.list_files(), ["src/models.py"])
         self.assertIn("class Book", self.workspace.read_file("src/models.py"))
