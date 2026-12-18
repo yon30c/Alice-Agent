@@ -250,6 +250,7 @@ class ModelWorker:
         ]
         tool_trace: list[dict[str, Any]] = []
         tool_calls = 0
+        last_tool_call: str | None = None
 
         while True:
             request = ModelRequest(
@@ -291,6 +292,14 @@ class ModelWorker:
                 raise ValueError("Worker tool call has invalid name or arguments")
 
             call = ToolCall(name=name, arguments=arguments)
+            call_signature = json.dumps(
+                {"name": name, "arguments": arguments},
+                sort_keys=True, ensure_ascii=False,
+            )
+            if call_signature == last_tool_call:
+                raise RuntimeError(
+                    f"Worker repeated the same tool call consecutively: {name}"
+                )
             approved = False
             try:
                 definition = self.tool_executor.validate(call)
@@ -312,6 +321,7 @@ class ModelWorker:
                 raise RuntimeError(
                     "Tool outcome is uncertain; this task must be reconciled before retry"
                 )
+            last_tool_call = call_signature
             tool_trace.append({
                 "tool_name": result.tool_name,
                 "success": result.success,
