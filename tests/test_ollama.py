@@ -55,6 +55,19 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertNotIn("context", payload)
 
     @patch("alice_agent.ollama.urlopen")
+    def test_sends_json_schema_for_structured_output(self, urlopen):
+        urlopen.return_value = FakeHTTPResponse({"response": '{"accepted": true, "reason": "ok"}'})
+        schema = {
+            "type": "object",
+            "properties": {"accepted": {"type": "boolean"}},
+            "required": ["accepted"],
+        }
+        provider = OllamaProvider("test-model")
+        provider.generate(ModelRequest("system", "prompt", schema))
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(payload["format"], schema)
+
+    @patch("alice_agent.ollama.urlopen")
     def test_text_request_does_not_force_json_format(self, urlopen):
         urlopen.return_value = FakeHTTPResponse({"response": "hello"})
         provider = OllamaProvider("test-model")
