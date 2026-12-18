@@ -1,6 +1,6 @@
 # Alice Agent
 
-Alice Agent is an independent agent runtime being designed from scratch. It will be developed and tested separately before any integration with Alice.
+Alice Agent is an independent agent runtime. It will be developed and tested separately before any integration with Alice, reusing proven open-source components whenever they are a good fit.
 
 Its primary purpose is to complete large objectives by decomposing them into small, independently executable subtasks. Every subtask starts with a fresh model context and receives only the objective, instructions, and persisted outputs it needs.
 
