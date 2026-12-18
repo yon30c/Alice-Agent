@@ -1,6 +1,8 @@
 import json
 import unittest
 
+from alice_agent.providers import ModelResponse, ModelToolCall
+
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.fake_tools import build_fake_tool_registry
 from alice_agent.model_roles import ModelWorker
@@ -42,6 +44,33 @@ class ModelToolLoopTests(unittest.TestCase):
         second_input = json.loads(provider.requests[1].user_prompt)
         self.assertEqual(second_input["tool_results"][0]["output"], {"sum": 42})
         self.assertTrue(second_input["tool_results"][0]["success"])
+
+    def test_native_tool_call_is_executed_and_result_returns_as_tool_message(self):
+        provider = FakeModelProvider([
+            ModelResponse("", tool_calls=(
+                ModelToolCall("add", {"left": 19, "right": 23}, "call-1"),
+            )),
+            ModelResponse(json.dumps({
+                "type": "final",
+                "result": "The sum is 42.",
+                "artifacts": [],
+            })),
+        ])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=2)
+
+        output = worker.execute(self.make_context())
+
+        self.assertEqual(output.result, "The sum is 42.")
+        first_request = provider.requests[0]
+        self.assertEqual(first_request.tools[0]["function"]["name"], "add")
+        second_messages = provider.requests[1].messages
+        self.assertEqual(second_messages[-1]["role"], "tool")
+        self.assertEqual(second_messages[-1]["tool_name"], "add")
+        self.assertEqual(second_messages[-1]["tool_call_id"], "call-1")
+        tool_result = json.loads(second_messages[-1]["content"])
+        self.assertTrue(tool_result["success"])
+        self.assertEqual(tool_result["output"], {"sum": 42})
 
     def test_model_cannot_self_approve_write_tool(self):
         provider = FakeModelProvider([
