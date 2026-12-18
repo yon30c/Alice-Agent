@@ -1,3 +1,4 @@
+import os
 import tempfile
 from pathlib import Path
 
@@ -94,13 +95,13 @@ def main():
         database = Path(temp_dir) / "end_to_end.sqlite3"
 
         provider = OllamaProvider(
-            model="alice-mimo-v2.6:latest",
+            model=os.environ.get("ALICE_AGENT_MODEL", "gemma4:e4b"),
             base_url="http://localhost:11434",
             timeout=300,
             options={
                 "temperature": 0,
-                "num_ctx": 8192,
-                "num_predict": 6144,
+                "num_ctx": int(os.environ.get("ALICE_AGENT_NUM_CTX", "16384")),
+                "num_predict": int(os.environ.get("ALICE_AGENT_NUM_PREDICT", "6144")),
             },
             keep_alive="5m",
         )
