@@ -7,6 +7,7 @@ from .core import (
     SQLiteStore,
     Task,
     TaskStatus,
+    ToolInvocation,
     validate_task_graph,
 )
 from .ollama import OllamaProvider
@@ -31,6 +32,7 @@ __all__ = [
     "SQLiteStore",
     "Task",
     "TaskStatus",
+    "ToolInvocation",
     "ToolCall",
     "ToolDefinition",
     "ToolExecutor",
