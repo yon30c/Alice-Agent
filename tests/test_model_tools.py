@@ -1,0 +1,112 @@
+import json
+import unittest
+
+from alice_agent.fake_provider import FakeModelProvider
+from alice_agent.fake_tools import build_fake_tool_registry
+from alice_agent.model_roles import ModelWorker
+from alice_agent.runtime import WorkerContext
+from alice_agent.core import Task
+from alice_agent.tools import ToolExecutor
+
+
+class ModelToolLoopTests(unittest.TestCase):
+    def make_context(self):
+        task = Task("objective", "Calculate", "Use the add tool", ("Sum is 42",))
+        return WorkerContext(
+            objective_id="objective",
+            task=task,
+            input_results=(),
+            input_artifacts=(),
+        )
+
+    def test_model_requests_tool_then_uses_result_in_final_answer(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "tool_call",
+                "name": "add",
+                "arguments": {"left": 19, "right": 23},
+            }),
+            json.dumps({
+                "type": "final",
+                "result": "The sum is 42.",
+                "artifacts": [],
+            }),
+        ])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=2)
+
+        output = worker.execute(self.make_context())
+
+        self.assertEqual(output.result, "The sum is 42.")
+        self.assertEqual(len(provider.requests), 2)
+        second_input = json.loads(provider.requests[1].user_prompt)
+        self.assertEqual(second_input["tool_results"][0]["output"], {"sum": 42})
+        self.assertTrue(second_input["tool_results"][0]["success"])
+
+    def test_model_cannot_self_approve_write_tool(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "tool_call",
+                "name": "remember",
+                "arguments": {"key": "secret", "value": "not stored"},
+            }),
+            json.dumps({
+                "type": "final",
+                "result": "The write was not approved.",
+                "artifacts": [],
+            }),
+        ])
+        registry, state = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry))
+
+        output = worker.execute(self.make_context())
+
+        self.assertEqual(output.result, "The write was not approved.")
+        self.assertEqual(state, {})
+        second_input = json.loads(provider.requests[1].user_prompt)
+        self.assertFalse(second_input["tool_results"][0]["success"])
+        self.assertIn("requires explicit approval",
+                      second_input["tool_results"][0]["error_message"])
+
+    def test_application_approval_allows_write_tool(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "tool_call",
+                "name": "remember",
+                "arguments": {"key": "answer", "value": "42"},
+            }),
+            json.dumps({
+                "type": "final",
+                "result": "Stored answer.",
+                "artifacts": [],
+            }),
+        ])
+        registry, state = build_fake_tool_registry()
+        worker = ModelWorker(
+            provider,
+            ToolExecutor(registry),
+            tool_approval=lambda definition, arguments: (
+                definition.name == "remember" and arguments["key"] == "answer"
+            ),
+        )
+
+        worker.execute(self.make_context())
+
+        self.assertEqual(state, {"answer": "42"})
+
+    def test_tool_call_limit_is_enforced(self):
+        response = json.dumps({
+            "type": "tool_call",
+            "name": "add",
+            "arguments": {"left": 1, "right": 2},
+        })
+        provider = FakeModelProvider([response, response])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=1)
+
+        with self.assertRaisesRegex(RuntimeError, "maximum number"):
+            worker.execute(self.make_context())
+
+
+if __name__ == "__main__":
+    unittest.main()
