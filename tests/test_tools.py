@@ -75,6 +75,26 @@ class ToolExecutorTests(unittest.TestCase):
         self.assertEqual(result.error_category, "RuntimeError")
         self.assertEqual(result.error_message, "fake tool failure")
 
+    def test_write_tool_requires_journal_by_default(self):
+        from alice_agent.tools import ToolDefinition, ToolPermission
+
+        calls = []
+        registry = self.executor.registry
+        registry.register(ToolDefinition(
+            name="external_write",
+            description="Represents an external write.",
+            input_schema={"type": "object", "properties": {}},
+            handler=lambda _arguments: calls.append("ran"),
+            permission=ToolPermission.WRITE,
+        ))
+        result = self.executor.execute(
+            ToolCall("external_write", {}), approved=True
+        )
+
+        self.assertFalse(result.success)
+        self.assertIn("requires a durable action journal", result.error_message)
+        self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
