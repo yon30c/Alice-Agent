@@ -65,6 +65,29 @@ Prefer meaningful work over artificial decomposition.
         return response
 
 
+class WorkerDebugProvider:
+    """Registra las solicitudes y respuestas reales del Worker."""
+
+    def __init__(self, provider):
+        self.provider = provider
+
+    def generate(self, request):
+        print("\\n========== WORKER REQUEST ==========", flush=True)
+        print("SYSTEM PROMPT:\\n", request.system_prompt, flush=True)
+        print("USER PROMPT:\\n", request.user_prompt, flush=True)
+        print("RESPONSE FORMAT:", request.response_format, flush=True)
+        print("METADATA:", request.metadata, flush=True)
+
+        response = self.provider.generate(request)
+
+        print("\\n========== WORKER RAW RESPONSE ==========", flush=True)
+        print(response.content, flush=True)
+        print("RESPONSE METADATA:", response.metadata, flush=True)
+        print("========== END WORKER RESPONSE ==========\\n", flush=True)
+
+        return response
+
+
 def main():
     print("Preparando prueba E2E de descomposición...")
 
@@ -115,7 +138,7 @@ def main():
         store.create_objective(objective, [root_task])
 
         decomposer = ModelDecomposer(PlannerDebugProvider(provider))
-        worker = ModelWorker(provider)
+        worker = ModelWorker(WorkerDebugProvider(provider))
         verifier = ModelVerifier(provider)
 
         runner = SequentialRunner(
