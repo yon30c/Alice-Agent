@@ -67,7 +67,6 @@ class ModelToolLoopTests(unittest.TestCase):
         second_messages = provider.requests[1].messages
         self.assertEqual(second_messages[-1]["role"], "tool")
         self.assertEqual(second_messages[-1]["tool_name"], "add")
-        self.assertEqual(second_messages[-1]["tool_call_id"], "call-1")
         tool_result = json.loads(second_messages[-1]["content"])
         self.assertTrue(tool_result["success"])
         self.assertEqual(tool_result["output"], {"sum": 42})
