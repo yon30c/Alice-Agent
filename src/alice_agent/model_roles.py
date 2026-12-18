@@ -370,23 +370,23 @@ def _requires_implementation_evidence(task: Task) -> bool:
         task.title, task.description, *task.acceptance_criteria
     )).casefold()
     return re.search(
-        r"\\b(implement|implementation|code|class|function|method|module|"
-        r"source file|test file|script|program|data structure)\\b",
+        r"\b(implement|implementation|code|class|function|method|module|"
+        r"source file|test file|script|program|data structure)\b",
         task_text,
     ) is not None
 
 
 def _has_implementation_evidence(output: TaskOutput) -> bool:
     """Require code, not a prose claim that code was created."""
-    if re.search(r"```[\\w+-]*\\s*\\S", output.result):
+    if re.search(r"```[\w+-]*\s*\S", output.result):
         return True
     code_extensions = {
         ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs",
         ".sh", ".sql", ".html", ".css", ".c", ".h", ".cpp", ".cs",
     }
     code_pattern = re.compile(
-        r"(?m)^\\s*(class|def|async\\s+def|function|import|from|"
-        r"export|const|let|var|return|SELECT|CREATE\\s+TABLE)\\b"
+        r"(?m)^\s*(class|def|async\s+def|function|import|from|"
+        r"export|const|let|var|return|SELECT|CREATE\s+TABLE)\b"
     )
     return any(
         artifact.content.strip()
