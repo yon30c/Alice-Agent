@@ -50,6 +50,7 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertEqual(payload["prompt"], "Only this user prompt")
         self.assertEqual(payload["format"], "json")
         self.assertFalse(payload["stream"])
+        self.assertIs(payload["think"], False)
         self.assertNotIn("messages", payload)
         self.assertNotIn("context", payload)
 
