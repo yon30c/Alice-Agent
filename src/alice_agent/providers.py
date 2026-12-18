@@ -12,6 +12,7 @@ class ModelRequest:
     user_prompt: str
     response_format: str | Mapping[str, object] = "text"
     metadata: tuple[tuple[str, str], ...] = ()
+    options: Mapping[str, object] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
