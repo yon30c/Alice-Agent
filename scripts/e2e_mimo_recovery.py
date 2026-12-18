@@ -1,0 +1,184 @@
+"""Real MiMo recovery E2E: stop after two tasks, then resume across processes.
+
+Usage:
+  python scripts/e2e_mimo_recovery.py start
+  python scripts/e2e_mimo_recovery.py resume
+
+During resume, press Ctrl+C while a WORKER GENERATION is in progress.
+The running attempt remains durable and is recovered as interrupted next time.
+"""
+from pathlib import Path
+import sys
+
+from alice_agent.core import Objective, Task, SQLiteStore
+from alice_agent.ollama import OllamaProvider
+from alice_agent.providers import ModelRequest
+from alice_agent.model_roles import ModelDecomposer, ModelWorker, ModelVerifier
+from alice_agent.runtime import SequentialRunner
+
+DATABASE = Path("alice-agent-mimo-recovery.sqlite3")
+OBJECTIVE_TITLE = "E2E recovery with real MiMo"
+
+
+class LoggingProvider:
+    def __init__(self, provider, role):
+        self.provider = provider
+        self.role = role
+
+    def generate(self, request):
+        if self.role == "worker":
+            print(
+                "\n========== WORKER GENERATION START =========="
+                "\nTask metadata: " + str(request.metadata)
+                + "\nPrompt characters: " + str(len(request.user_prompt)),
+                flush=True,
+            )
+        response = self.provider.generate(request)
+        if self.role == "worker":
+            print(
+                "========== WORKER GENERATION FINISHED =========="
+                f"\nResponse characters: {len(response.content)}\n",
+                flush=True,
+            )
+        return response
+
+
+def make_runner(store):
+    provider = OllamaProvider(
+        model="alice-mimo-v2.6:latest",
+        base_url="http://localhost:11434",
+        timeout=300,
+        options={
+            "temperature": 0,
+            "num_ctx": 8192,
+            "num_predict": 6144,
+        },
+        keep_alive="5m",
+    )
+    decomposer = ModelDecomposer(LoggingProvider(provider, "planner"))
+    worker = ModelWorker(LoggingProvider(provider, "worker"))
+    verifier = ModelVerifier(provider)
+    return SequentialRunner(
+        store=store,
+        decomposer=decomposer,
+        worker=worker,
+        verifier=verifier,
+        max_depth=1,
+        max_tasks=12,
+        max_attempts=2,
+        max_planning_attempts=2,
+    )
+
+
+def create_objective(store):
+    objective = Objective(
+        title=OBJECTIVE_TITLE,
+        description=(
+            "Desarrollar una guía técnica completa para diseñar un agente "
+            "autónomo fiable capaz de resolver objetivos complejos mediante "
+            "descomposición recursiva de tareas, ejecución con contextos "
+            "independientes, persistencia de resultados, recuperación ante "
+            "interrupciones y verificación de entregables. Explicar componentes, "
+            "responsabilidades, interacciones y garantías de fiabilidad."
+        ),
+    )
+    root = Task(
+        objective_id=objective.id,
+        title="Desarrollar la guía técnica del agente autónomo",
+        description=objective.description,
+        acceptance_criteria=(
+            "La guía explica la arquitectura completa.",
+            "Se distinguen las responsabilidades de cada componente.",
+            "Se explica la persistencia y recuperación.",
+            "Se explica la verificación de resultados.",
+            "La guía es coherente y técnicamente útil.",
+        ),
+    )
+    store.create_objective(objective, [root])
+    print(f"OBJECTIVE_ID={objective.id}", flush=True)
+    return objective
+
+
+def report(store, objective_id):
+    tasks = store.get_tasks(objective_id)
+    statuses = store.get_task_statuses(objective_id)
+    print("\n========== DURABLE STATE ==========")
+    for task in tasks:
+        attempts = store.get_attempts(task.id)
+        print(
+            f"{task.title}\n"
+            f"  status={statuses[task.id].value}; "
+            f"attempts={[a.status for a in attempts]}; "
+            f"errors={[a.error_category for a in attempts]}"
+        )
+    print("\n========== RECOVERY EVENTS ==========")
+    for event in store.get_events(objective_id):
+        if event["event_type"] in {
+            "task_recovered", "attempt_started", "attempt_finished",
+            "task_status_changed",
+        }:
+            print(
+                f"{event['event_type']} | task={event['task_id']} | "
+                f"{event['payload']}"
+            )
+
+
+def main():
+    if len(sys.argv) != 2 or sys.argv[1] not in {"start", "resume"}:
+        raise SystemExit(
+            "Usage: python scripts/e2e_mimo_recovery.py start|resume"
+        )
+
+    mode = sys.argv[1]
+    if mode == "start":
+        if DATABASE.exists():
+            raise SystemExit(
+                f"{DATABASE} already exists. Remove it only if you want a fresh test."
+            )
+        store = SQLiteStore(DATABASE)
+        objective = create_objective(store)
+        runner = make_runner(store)
+        print(
+            "\nSTART: real MiMo planning + execution. "
+            "The first two completed tasks are persisted before this process exits.",
+            flush=True,
+        )
+        completed = runner.run_ready(objective.id, max_tasks=2)
+        print(f"Completed in this process: {completed}", flush=True)
+        report(store, objective.id)
+        print(
+            "\nSTART PHASE FINISHED. Run the resume command in a new process.",
+            flush=True,
+        )
+        return
+
+    if not DATABASE.exists():
+        raise SystemExit(f"Database not found: {DATABASE}. Run start first.")
+
+    store = SQLiteStore(DATABASE)
+    objectives = [
+        item for item in store.list_objectives()
+        if item.title == OBJECTIVE_TITLE
+    ]
+    if len(objectives) != 1:
+        raise SystemExit(
+            f"Expected exactly one '{OBJECTIVE_TITLE}' objective; found {len(objectives)}."
+        )
+    objective = objectives[0]
+    print(f"Resuming objective: {objective.id}", flush=True)
+    print(
+        "If you want to test an interruption during generation, press Ctrl+C "
+        "while WORKER GENERATION START is visible.",
+        flush=True,
+    )
+    runner = make_runner(store)
+    completed = runner.run_ready(objective.id)
+    print(f"Completed in resumed process: {completed}", flush=True)
+    report(store, objective.id)
+    statuses = store.get_task_statuses(objective.id)
+    if all(status.value == "completed" for status in statuses.values()):
+        print("\nMIMO RECOVERY E2E PASSED", flush=True)
+
+
+if __name__ == "__main__":
+    main()
