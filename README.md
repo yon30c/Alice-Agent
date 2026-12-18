@@ -50,7 +50,7 @@ The first runtime foundation is in place:
 - Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
 - Optional bounded model-driven tool loop inside a task execution; tool results are passed explicitly to the next stateless model request.
 - Application-controlled approval callback for write/destructive tools; model requests cannot approve themselves.
-- SQLite durable action journal records approved tool calls before execution and records their outcomes.
+- SQLite durable action journal records approved write/destructive calls before execution and records their outcomes.
 - Interrupted in-flight tool calls become `unknown`; tasks with tool activity are blocked for reconciliation rather than retried.
 - Write/destructive tool definitions require a durable journal by default; local fake tools can explicitly opt out.
 - Blocked tasks require explicit reconciliation of every invocation before resuming; previously confirmed identical writes are not executed again.
