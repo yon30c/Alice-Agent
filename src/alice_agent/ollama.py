@@ -41,6 +41,7 @@ class OllamaProvider:
             from pydantic_ai.providers.ollama import OllamaProvider as PydanticOllamaProvider
 
             options = dict(self.options)
+            options.setdefault("repeat_penalty", 1.1)
             max_tokens = options.pop("num_predict", None)
             extra_body: dict[str, object] = {}
             if options:
