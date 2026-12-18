@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Callable
 
 from .core import Artifact, Task
 from .providers import ModelProvider, ModelRequest
 from .runtime import TaskOutput, Verification, WorkerContext
+from .tools import ToolCall, ToolDefinition, ToolExecutor, ToolPermission
 
 
 def _json_object(content: str, role: str) -> dict[str, Any]:
@@ -85,43 +86,129 @@ class ModelDecomposer:
 
 
 class ModelWorker:
-    def __init__(self, provider: ModelProvider) -> None:
+    """Execute one task, optionally using a bounded in-context tool loop."""
+
+    def __init__(
+        self,
+        provider: ModelProvider,
+        tool_executor: ToolExecutor | None = None,
+        *,
+        max_tool_calls: int = 5,
+        tool_approval: Callable[[ToolDefinition, dict[str, Any]], bool] | None = None,
+    ) -> None:
+        if max_tool_calls < 1:
+            raise ValueError("max_tool_calls must be at least one")
         self.provider = provider
+        self.tool_executor = tool_executor
+        self.max_tool_calls = max_tool_calls
+        self.tool_approval = tool_approval
 
     def execute(self, context: WorkerContext) -> TaskOutput:
-        request = ModelRequest(
-            system_prompt=(
-                "Execute the assigned task using only the supplied information. "
-                "Return only JSON: {\"result\": string, \"artifacts\": "
-                "[{\"name\": string, \"content\": string, "
-                "\"media_type\": string}]}. Do not claim external actions "
-                "were performed unless tools actually performed them."
-            ),
-            user_prompt=json.dumps({
-                "objective_id": context.objective_id,
-                "task": {
-                    "id": context.task.id,
-                    "title": context.task.title,
-                    "description": context.task.description,
-                    "acceptance_criteria": context.task.acceptance_criteria,
-                },
-                "dependency_results": context.input_results,
-                "dependency_artifacts": [
-                    {"name": item.name, "media_type": item.media_type,
-                     "content": item.content}
-                    for item in context.input_artifacts
-                ],
-                "child_results": context.child_results,
-                "child_artifacts": [
-                    {"name": item.name, "media_type": item.media_type,
-                     "content": item.content}
-                    for item in context.child_artifacts
-                ],
-            }, ensure_ascii=False),
-            response_format="json",
-            metadata=(("role", "worker"),),
-        )
-        data = _json_object(self.provider.generate(request).content, "Worker")
+        task_payload = {
+            "objective_id": context.objective_id,
+            "task": {
+                "id": context.task.id,
+                "title": context.task.title,
+                "description": context.task.description,
+                "acceptance_criteria": context.task.acceptance_criteria,
+            },
+            "dependency_results": context.input_results,
+            "dependency_artifacts": [
+                {"name": item.name, "media_type": item.media_type,
+                 "content": item.content}
+                for item in context.input_artifacts
+            ],
+            "child_results": context.child_results,
+            "child_artifacts": [
+                {"name": item.name, "media_type": item.media_type,
+                 "content": item.content}
+                for item in context.child_artifacts
+            ],
+        }
+        if self.tool_executor is None:
+            request = ModelRequest(
+                system_prompt=(
+                    "Execute the assigned task using only the supplied information. "
+                    "Return only JSON: {\"result\": string, \"artifacts\": "
+                    "[{\"name\": string, \"content\": string, "
+                    "\"media_type\": string}]}. Do not claim external actions "
+                    "were performed unless tools actually performed them."
+                ),
+                user_prompt=json.dumps(task_payload, ensure_ascii=False),
+                response_format="json",
+                metadata=(("role", "worker"),),
+            )
+            data = _json_object(self.provider.generate(request).content, "Worker")
+            return self._task_output(data, context)
+
+        definitions = self.tool_executor.registry.definitions()
+        available_tools = [
+            {
+                "name": item.name,
+                "description": item.description,
+                "input_schema": item.input_schema,
+                "permission": item.permission.value,
+            }
+            for item in definitions
+        ]
+        tool_trace: list[dict[str, Any]] = []
+        tool_calls = 0
+
+        while True:
+            request = ModelRequest(
+                system_prompt=(
+                    "Execute the assigned task. You may request one registered tool "
+                    "at a time, or return a final answer. Return only JSON in one of "
+                    "these forms: "
+                    '{"type":"tool_call","name":string,"arguments":object} or '
+                    '{"type":"final","result":string,"artifacts":'
+                    '[{"name":string,"content":string,"media_type":string}]}. '
+                    "Never claim a tool action succeeded unless its result says so. "
+                    "Tool permission approvals are controlled by the application, "
+                    "not by you. Do not invent tools."
+                ),
+                user_prompt=json.dumps({
+                    "task_context": task_payload,
+                    "available_tools": available_tools,
+                    "tool_results": tool_trace,
+                }, ensure_ascii=False),
+                response_format="json",
+                metadata=(("role", "worker"),),
+            )
+            data = _json_object(self.provider.generate(request).content, "Worker")
+            response_type = data.get("type")
+            if response_type == "final":
+                return self._task_output(data, context)
+            if response_type != "tool_call":
+                raise ValueError("Worker response must be a tool_call or final object")
+            if tool_calls >= self.max_tool_calls:
+                raise RuntimeError("Worker exceeded the maximum number of tool calls")
+            name, arguments = data.get("name"), data.get("arguments")
+            if not isinstance(name, str) or not isinstance(arguments, dict):
+                raise ValueError("Worker tool call has invalid name or arguments")
+
+            definition = self.tool_executor.registry.get(name)
+            approved = (
+                definition.permission == ToolPermission.READ_ONLY
+                or (
+                    self.tool_approval is not None
+                    and self.tool_approval(definition, arguments)
+                )
+            )
+            result = self.tool_executor.execute(
+                ToolCall(name=name, arguments=arguments), approved=approved
+            )
+            tool_trace.append({
+                "tool_name": result.tool_name,
+                "success": result.success,
+                "output": result.output,
+                "error_category": result.error_category,
+                "error_message": result.error_message,
+            })
+            tool_calls += 1
+
+    @staticmethod
+    def _task_output(data: dict[str, Any], context: WorkerContext) -> TaskOutput:
         result = data.get("result")
         artifacts = data.get("artifacts", [])
         if not isinstance(result, str) or not isinstance(artifacts, list):
