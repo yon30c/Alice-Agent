@@ -211,7 +211,7 @@ Read-only tools may execute directly. Write and destructive tools require an exp
 - integration with Alice before standalone behavior is proven;
 - adoption of a heavyweight agent framework without a demonstrated need.
 
-## 11. First implementation milestone
+## 12. First implementation milestone
 
 Prove the core lifecycle with a small standalone runtime:
 
