@@ -28,6 +28,11 @@ and execution environment.
 - Alice-Agent owns task scheduling, task state transitions, attempts, events,
   verification, recovery, and durable action journaling.
 - ToolExecutor remains the only path from model tool calls to trusted handlers.
+- Every tool result is exposed to the model as one structured observation. Write
+  observations carry the durable journal action ID; reused receipts are marked
+  as replayed, and uncertain side effects remain explicitly `unknown`.
+- The same observation shape is used by the PydanticAI and native-provider worker
+  adapters, so recovery logic does not depend on which model transport is active.
 - The local Workspace is path-confined, but it is not a security sandbox.
 
 ## Next concrete reuse
