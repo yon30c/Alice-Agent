@@ -261,12 +261,45 @@ External components should be integrated behind narrow adapters:
 - Workspace and execution components may provide isolated execution environments, but task status and recovery remain owned by the persistent store.
 - Model/provider integrations must preserve the stateless request contract: each task attempt receives a fresh model context.
 
-## First integration order
+## Consolidated implementation decisions
 
-1. **Research capability:** source review completed. Implement the narrow research workflow described above, starting with structured source records and a search/read tool adapter. Avoid importing the archived framework.
-2. **Execution workspace:** the OpenHands review supports defining a small workspace protocol and later adding an isolated backend. Do not adopt its SDK/server; preserve the Python 3.11 target for now.
-3. **Browser capability:** source review completed. If browser automation becomes a concrete requirement, evaluate browser-harness as an optional CDP adapter against a small native implementation; do not adopt Browser Use's agent/REPL runtime.
-4. **Context operations:** OpenClaw and Hermes reviews completed. Use their findings when context/checkpoint functionality is implemented; port only small, independently useful algorithms, not either project's session/runtime subsystem.
+The source reviews are complete enough to stop broad framework-shopping and return to implementation. The goal is not to reproduce any upstream agent; it is to combine the useful, compatible components behind Alice Agent's existing contracts.
+
+### Keep as the non-negotiable core
+
+- Objective/task graph, dependency scheduler and recursive decomposition.
+- Fresh model context for every planner, worker, verifier and synthesis invocation.
+- SQLite persistence for tasks, attempts, events, artifacts and side-effect journal.
+- Explicit tool registry, application-owned approvals and reconciliation of uncertain actions.
+- Verification before a task or objective is marked complete.
+- Sequential execution for the first reliable end-to-end milestone.
+
+No reviewed project should replace these responsibilities or introduce a second orchestrator.
+
+### Adopt selectively from the reviews
+
+| Capability | Reuse decision | Where it belongs |
+|---|---|---|
+| Research workflow | Adapt Open Deep Research's brief → independent research questions → evidence collection → synthesis flow. Do not import its archived LangGraph runtime. | A research capability built from ordinary child tasks and artifacts. |
+| Structured evidence | Keep raw source records and extracted evidence separately from model summaries; use stable source IDs and provenance. | Artifact/source layer, consumed by research and verifier tasks. |
+| Workspace abstraction | Adopt OpenHands' narrow workspace boundary; evaluate terminal/file implementations only when real tools are introduced. | Optional workspace adapter, with local execution explicitly marked unisolated. |
+| Browser control | Evaluate browser-harness versus a small native CDP adapter only when browser work is scheduled. Do not embed Browser Use's agent or Python REPL. | Optional browser adapter exposing typed tools through ToolRegistry and ActionJournal. |
+| Context/checkpointing | Adapt OpenClaw's durable checkpoint + retained tail and Hermes' evidence-aware pruning patterns when task context actually needs compaction. | Context Builder and artifact projection; never replace durable task results or action receipts. |
+| Retry/error policy | Use structured failure categories and bounded, jittered Retry-After handling for real remote providers. Never automatically replay side effects. | Provider/tool adapter plus orchestrator recovery policy. |
+| Skills/capabilities | If reusable capability packages become necessary, use metadata-first progressive disclosure. Never execute downloaded skill text or embedded shell snippets implicitly. | Capability registry, later milestone. |
+
+### Implementation sequence
+
+1. **Close the core foundation with an end-to-end acceptance milestone.** Exercise objective creation → recursive decomposition → fresh-context child execution → persisted artifacts → verification → parent assembly → final synthesis. Include restart/recovery cases and action-journal uncertainty. Fix actual failures before expanding features.
+2. **Build the research vertical slice.** Add structured source/evidence artifacts and narrow search/read tool contracts. Then implement brief generation, independent research child tasks, source-backed synthesis and claim/source verification. Keep the first version sequential.
+3. **Add a workspace boundary when execution tools are needed.** Start with a minimal protocol and a clearly unsafe local backend for trusted development. Add a genuinely isolated backend before allowing untrusted code or destructive host operations.
+4. **Add browser automation only for a concrete use case.** Choose between browser-harness and a small CDP adapter based on an isolated prototype; keep every consequential browser action visible to Alice Agent's permission and journal layer.
+5. **Add context compaction only after measured pressure exists.** Preserve original artifacts/events, checkpoint source IDs and a bounded recent tail; reject stale checkpoints and compact only at safe task/tool boundaries.
+6. **Add optional parallelism and capability packages last.** First prove independent task scheduling, resource limits, cancellation and durable recovery. Do not introduce a swarm architecture.
+
+### Immediate next implementation target
+
+Start with the **research source/evidence contract**, not a new framework. Inspect the current artifact/store APIs, then define the smallest structured record that captures source ID, canonical URL, title, retrieval timestamp, provider, content or durable content reference, excerpt, and provenance. Add a focused search/read tool adapter only after this record can be persisted and retrieved. This is the foundation needed to make Deep Research auditable and reusable by normal child tasks.
 
 ## Reuse checklist
 
