@@ -355,25 +355,28 @@ class ModelWorker:
                         {"name": call.name, "arguments": call.arguments},
                         sort_keys=True, ensure_ascii=False,
                     )
-                    if signature == last_signature:
-                        repeated_count += 1
-                        if repeated_count > 1:
-                            raise RuntimeError(
-                                f"Agent stuck: repeated tool call '{call.name}' with identical arguments"
-                            )
-                        return {
-                            "tool_name": call.name, "success": False, "output": None,
-                            "error_category": "RepeatedToolCall",
-                            "error_message": (
-                                "This exact tool call was already executed. Do not repeat it; "
-                                "use its previous result or choose another action."
-                            ),
-                        }
-
                     try:
                         validated = self.tool_executor.validate(call)
                     except ToolError:
                         validated = None
+
+                    if signature == last_signature:
+                        repeated_count += 1
+                        # Read-only calls are safe to repeat: the model may need to
+                        # re-inspect current state after an edit or an earlier read.
+                        # Repeated writes are blocked to avoid duplicate side effects.
+                        if validated is None or validated.permission != ToolPermission.READ_ONLY:
+                            return {
+                                "tool_name": call.name, "success": False, "output": None,
+                                "error_category": "RepeatedToolCall",
+                                "error_message": (
+                                    "This exact write/tool call was already executed. "
+                                    "It was not executed again. Inspect the latest file "
+                                    "contents and choose a different focused action."
+                                ),
+                            }
+                    else:
+                        repeated_count = 0
                     approved = validated is not None and (
                         validated.permission == ToolPermission.READ_ONLY
                         or (
