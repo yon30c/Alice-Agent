@@ -29,7 +29,12 @@ class LoggingProvider:
         self.provider = provider
         self.calls = {"decomposer": 0, "worker": 0, "verifier": 0}
 
+    @property
+    def agent_model(self):
+        return self.provider.agent_model
+
     def generate(self, request):
+
         role = dict(request.metadata).get("role", "model")
         self.calls[role] = self.calls.get(role, 0) + 1
         print(
@@ -183,7 +188,7 @@ def main():
     print(f"Completed count: {completed}", flush=True)
     print(f"Total tasks: {len(tasks)}", flush=True)
     print(f"Maximum decomposition depth: {max(depths.values(), default=0)}", flush=True)
-    print(f"Model calls: {logged.calls}", flush=True)
+    print("Model calls: not aggregated by the PydanticAI Agent path.", flush=True)
     print(f"Root status: {statuses[root.id].value}", flush=True)
     print(f"Root result:\n{root_result}", flush=True)
     print(f"Root artifacts: {[(a.name, a.media_type, len(a.content)) for a in root_artifacts]}", flush=True)

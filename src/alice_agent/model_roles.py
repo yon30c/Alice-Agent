@@ -6,16 +6,51 @@ import json
 import re
 from typing import Any, Callable
 
+from pydantic import BaseModel, Field
+from pydantic_ai import Agent, Tool
+from pydantic_ai.usage import UsageLimits
+
 from .core import Artifact, Task
 from .providers import ModelProvider, ModelRequest
 from .response_schemas import (
     PLANNER_RESPONSE_SCHEMA,
-    TOOL_WORKER_RESPONSE_SCHEMA,
     VERIFIER_RESPONSE_SCHEMA,
     WORKER_RESPONSE_SCHEMA,
 )
 from .runtime import TaskOutput, Verification, WorkerContext
 from .tools import ToolCall, ToolDefinition, ToolError, ToolExecutor, ToolPermission
+
+
+
+class _PlannedTask(BaseModel):
+    key: str
+    title: str
+    description: str
+    acceptance_criteria: list[str]
+    dependencies: list[str]
+
+
+class _PlannerOutput(BaseModel):
+    should_decompose: bool
+    tasks: list[_PlannedTask]
+
+
+class _WorkerArtifact(BaseModel):
+    name: str = ""
+    path: str | None = None
+    content: str
+    media_type: str = "text/plain"
+
+
+class _WorkerOutput(BaseModel):
+    result: str
+    artifacts: list[_WorkerArtifact] = Field(default_factory=list)
+
+
+class _VerifierOutput(BaseModel):
+    accepted: bool
+    reason: str
+
 
 
 def _json_object(content: str, role: str) -> dict[str, Any]:
@@ -31,6 +66,7 @@ def _json_object(content: str, role: str) -> dict[str, Any]:
 class ModelDecomposer:
     def __init__(self, provider: ModelProvider) -> None:
         self.provider = provider
+        self.agent_model = getattr(provider, "agent_model", None)
 
     def decompose(self, task: Task) -> tuple[Task, ...] | None:
         return self.decompose_with_feedback(task, ())
@@ -81,7 +117,11 @@ class ModelDecomposer:
             response_format=PLANNER_RESPONSE_SCHEMA,
             metadata=(("role", "decomposer"),),
         )
-        data = _json_object(self.provider.generate(request).content, "Decomposer")
+        if self.agent_model is not None:
+            agent = Agent(self.agent_model, output_type=_PlannerOutput, instructions=request.system_prompt)
+            data = agent.run_sync(request.user_prompt).output.model_dump()
+        else:
+            data = _json_object(self.provider.generate(request).content, "Decomposer")
         should_decompose = data.get("should_decompose")
         children = data.get("tasks")
         if not isinstance(should_decompose, bool) or not isinstance(children, list):
@@ -180,6 +220,7 @@ class ModelWorker:
         if max_tool_calls < 1:
             raise ValueError("max_tool_calls must be at least one")
         self.provider = provider
+        self.agent_model = getattr(provider, "agent_model", None)
         self.tool_executor = tool_executor
         self.max_tool_calls = max_tool_calls
         self.tool_approval = tool_approval
@@ -239,10 +280,26 @@ class ModelWorker:
                 metadata=(("role", "worker"),),
                 options={"repeat_penalty": 1.1},
             )
-            data = _json_object(self.provider.generate(request).content, "Worker")
+            if self.agent_model is not None:
+                agent = Agent(
+                    self.agent_model, output_type=_WorkerOutput,
+                    instructions=request.system_prompt,
+                    model_settings={"extra_body": {"options": {"repeat_penalty": 1.1}}},
+                )
+                data = agent.run_sync(request.user_prompt).output.model_dump()
+            else:
+                data = _json_object(self.provider.generate(request).content, "Worker")
             return self._task_output(data, context)
 
         definitions = self.tool_executor.registry.definitions()
+        native_tools = tuple({
+            "type": "function",
+            "function": {
+                "name": item.name,
+                "description": item.description,
+                "parameters": dict(item.input_schema),
+            },
+        } for item in definitions)
         available_tools = [
             {
                 "name": item.name,
@@ -252,115 +309,245 @@ class ModelWorker:
             }
             for item in definitions
         ]
+        system_prompt = (
+            "Execute the assigned task. Previous attempt failures are included "
+            "in task_context.previous_failures; correct them and do not repeat a "
+            "failed strategy. Use the registered tools when needed. If workspace "
+            "file tools are available and the task involves a project or code, "
+            "inspect existing files before creating or changing them. Reuse the "
+            "existing project structure and interfaces; do not invent parallel "
+            "implementations. Read a file before editing it, and make focused changes. "
+            "For any task that implements or changes code, the final response MUST "
+            "include each implemented source file as a complete code-file artifact "
+            "with its exact contents; after writing a file, read it back before "
+            "returning. A prose claim or filename alone is not implementation evidence. "
+            "The workspace is shared by tasks but your model context is not. "
+            "When finished, return the final structured output with result and "
+            "artifacts. Never claim a tool action succeeded unless its result says so. "
+            "Tool permission approvals are controlled by the application, not by you. "
+            "Do not invent tools."
+        )
+        if self.agent_model is not None:
+            last_signature: str | None = None
+            repeated_count = 0
+            uncertain_outcome = False
+
+            def make_handler(definition: ToolDefinition):
+                def invoke(**arguments: Any) -> dict[str, Any]:
+                    nonlocal last_signature, repeated_count, uncertain_outcome
+                    if uncertain_outcome:
+                        return {
+                            "tool_name": definition.name, "success": False, "output": None,
+                            "error_category": "unknown_side_effect",
+                            "error_message": "A previous tool outcome is uncertain; no further tools will execute.",
+                        }
+                    call = ToolCall(name=definition.name, arguments=dict(arguments))
+                    signature = json.dumps(
+                        {"name": call.name, "arguments": call.arguments},
+                        sort_keys=True, ensure_ascii=False,
+                    )
+                    if signature == last_signature:
+                        repeated_count += 1
+                        if repeated_count > 1:
+                            raise RuntimeError(
+                                f"Agent stuck: repeated tool call '{call.name}' with identical arguments"
+                            )
+                        return {
+                            "tool_name": call.name, "success": False, "output": None,
+                            "error_category": "RepeatedToolCall",
+                            "error_message": (
+                                "This exact tool call was already executed. Do not repeat it; "
+                                "use its previous result or choose another action."
+                            ),
+                        }
+
+                    try:
+                        validated = self.tool_executor.validate(call)
+                    except ToolError:
+                        validated = None
+                    approved = validated is not None and (
+                        validated.permission == ToolPermission.READ_ONLY
+                        or (
+                            self.tool_approval is not None
+                            and self.tool_approval(validated, arguments) is True
+                        )
+                    )
+                    result = self.tool_executor.execute(
+                        call, approved=approved, objective_id=context.objective_id,
+                        task_id=context.task.id, attempt_id=context.attempt_id,
+                    )
+                    last_signature = signature
+                    repeated_count = 0
+                    if result.error_category == "unknown_side_effect":
+                        uncertain_outcome = True
+                    return {
+                        "tool_name": result.tool_name,
+                        "success": result.success,
+                        "output": result.output,
+                        "error_category": result.error_category,
+                        "error_message": result.error_message,
+                    }
+
+                return invoke
+
+            agent_tools = [
+                Tool.from_schema(
+                    function=make_handler(definition),
+                    name=definition.name,
+                    description=definition.description,
+                    json_schema=dict(definition.input_schema),
+                    sequential=True,
+                )
+                for definition in self.tool_executor.registry.definitions()
+            ]
+            agent = Agent(
+                self.agent_model,
+                output_type=_WorkerOutput,
+                instructions=system_prompt,
+                tools=agent_tools,
+                model_settings={"extra_body": {"options": {"repeat_penalty": 1.1}}},
+                retries=1,
+            )
+            user_prompt = json.dumps({
+                "task_context": task_payload,
+                "available_tools": available_tools,
+            }, ensure_ascii=False)
+            result = agent.run_sync(
+                user_prompt,
+                usage_limits=UsageLimits(tool_calls_limit=self.max_tool_calls),
+            )
+            if uncertain_outcome:
+                raise RuntimeError(
+                    "Tool outcome is uncertain; this task must be reconciled before retry"
+                )
+            return self._task_output(result.output.model_dump(), context)
+
         tool_trace: list[dict[str, Any]] = []
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps({
+                "task_context": task_payload,
+                "available_tools": available_tools,
+            }, ensure_ascii=False)},
+        ]
         tool_calls = 0
         last_tool_call: str | None = None
         repeated_call_count = 0
 
         while True:
-            request = ModelRequest(
-                system_prompt=(
-                    "Execute the assigned task. Previous attempt failures are included "
-                    "in task_context.previous_failures; correct them and do not "
-                    "repeat a failed strategy. You may request one registered tool "
-                    "at a time, or return a final answer. If workspace file tools are "
-                    "available and the task involves a project or code, inspect existing "
-                    "files before creating or changing them. Reuse the existing project "
-                    "structure and interfaces; do not invent parallel implementations. "
-                    "Read a file before editing it, and make focused changes. For any task "
-                    "that implements or changes code, the final response MUST include each "
-                    "implemented source file as a complete code-file artifact with its exact "
-                    "contents; after writing a file, read it back before returning. A prose "
-                    "claim or filename alone is not implementation evidence. The workspace "
-                    "is shared by tasks but your model context is not. Return only JSON in one of "
-                    "these forms: "
-                    '{"type":"tool_call","name":string,"arguments":object} or '
-                    '{"type":"final","result":string,"artifacts":'
-                    '[{"name":string,"content":string,"media_type":string}]}. '
-                    "Never claim a tool action succeeded unless its result says so. "
-                    "Tool permission approvals are controlled by the application, "
-                    "not by you. Do not invent tools."
-                ),
+            response = self.provider.generate(ModelRequest(
+                system_prompt=system_prompt,
                 user_prompt=json.dumps({
                     "task_context": task_payload,
                     "available_tools": available_tools,
                     "tool_results": tool_trace,
                 }, ensure_ascii=False),
-                response_format=TOOL_WORKER_RESPONSE_SCHEMA,
+                response_format="text",
                 metadata=(("role", "worker"),),
                 options={"repeat_penalty": 1.1},
-            )
-            data = _json_object(self.provider.generate(request).content, "Worker")
-            response_type = data.get("type")
-            if response_type == "final":
-                return self._task_output(data, context)
-            if response_type != "tool_call":
-                raise ValueError("Worker response must be a tool_call or final object")
-            if tool_calls >= self.max_tool_calls:
-                raise RuntimeError("Worker exceeded the maximum number of tool calls")
-            name, arguments = data.get("name"), data.get("arguments")
-            if not isinstance(name, str) or not isinstance(arguments, dict):
-                raise ValueError("Worker tool call has invalid name or arguments")
+                messages=tuple(messages),
+                tools=native_tools,
+            ))
 
-            call = ToolCall(name=name, arguments=arguments)
-            call_signature = json.dumps(
-                {"name": name, "arguments": arguments},
-                sort_keys=True, ensure_ascii=False,
-            )
-            if call_signature == last_tool_call:
-                # OpenHands-inspired stuck detection: allow one corrective response,
-                # then stop the attempt if the model repeats the same action again.
-                if repeated_call_count >= 1:
-                    raise RuntimeError(
-                        f"Agent stuck: repeated tool call '{name}' with identical "
-                        "arguments after corrective feedback"
-                    )
-                tool_trace.append({
-                    "tool_name": name,
-                    "success": False,
-                    "output": None,
-                    "error_category": "RepeatedToolCall",
-                    "error_message": (
-                        "This exact tool call was already executed consecutively. "
-                        "This is the only warning: do not repeat it. Use the previous "
-                        "result, choose a different action, or return the final answer."
-                    ),
+            pending_calls = []
+            if response.tool_calls:
+                raw_calls = []
+                for item in response.tool_calls:
+                    raw_call = {
+                        "type": "function",
+                        "function": {
+                            "name": item.name,
+                            "arguments": item.arguments,
+                        },
+                    }
+                    if item.call_id:
+                        raw_call["id"] = item.call_id
+                    raw_calls.append(raw_call)
+                    pending_calls.append((item.name, item.arguments, item.call_id))
+                messages.append({
+                    "role": "assistant",
+                    "content": response.content,
+                    "tool_calls": raw_calls,
                 })
-                repeated_call_count += 1
-                tool_calls += 1
-                continue
-            repeated_call_count = 0
-            approved = False
-            try:
-                definition = self.tool_executor.validate(call)
-            except ToolError:
-                definition = None
-            if definition is not None:
-                approved = (
-                    definition.permission == ToolPermission.READ_ONLY
-                    or (
-                        self.tool_approval is not None
-                        and self.tool_approval(definition, arguments) is True
+            else:
+                data = _json_object(response.content, "Worker")
+                if data.get("type") == "final":
+                    return self._task_output(data, context)
+                if data.get("type") != "tool_call":
+                    raise ValueError("Worker response must contain native tool calls or a final object")
+                name, arguments = data.get("name"), data.get("arguments")
+                if not isinstance(name, str) or not isinstance(arguments, dict):
+                    raise ValueError("Worker tool call has invalid name or arguments")
+                pending_calls.append((name, arguments, None))
+
+            for name, arguments, call_id in pending_calls:
+                if tool_calls >= self.max_tool_calls:
+                    raise RuntimeError("Worker exceeded the maximum number of tool calls")
+                if not isinstance(name, str) or not isinstance(arguments, dict):
+                    raise ValueError("Worker tool call has invalid name or arguments")
+
+                call = ToolCall(name=name, arguments=arguments)
+                call_signature = json.dumps(
+                    {"name": name, "arguments": arguments},
+                    sort_keys=True, ensure_ascii=False,
+                )
+                if call_signature == last_tool_call:
+                    if repeated_call_count >= 1:
+                        raise RuntimeError(
+                            f"Agent stuck: repeated tool call '{name}' with identical "
+                            "arguments after corrective feedback"
+                        )
+                    result_data = {
+                        "tool_name": name,
+                        "success": False,
+                        "output": None,
+                        "error_category": "RepeatedToolCall",
+                        "error_message": (
+                            "This exact tool call was already executed consecutively. "
+                            "This is the only warning: do not repeat it. Use the previous "
+                            "result, choose a different action, or return the final answer."
+                        ),
+                    }
+                    repeated_call_count += 1
+                else:
+                    repeated_call_count = 0
+                    approved = False
+                    try:
+                        definition = self.tool_executor.validate(call)
+                    except ToolError:
+                        definition = None
+                    if definition is not None:
+                        approved = (
+                            definition.permission == ToolPermission.READ_ONLY
+                            or (
+                                self.tool_approval is not None
+                                and self.tool_approval(definition, arguments) is True
+                            )
+                        )
+                    result = self.tool_executor.execute(
+                        call, approved=approved, objective_id=context.objective_id,
+                        task_id=context.task.id, attempt_id=context.attempt_id,
                     )
-                )
-            result = self.tool_executor.execute(
-                call, approved=approved, objective_id=context.objective_id,
-                task_id=context.task.id, attempt_id=context.attempt_id,
-            )
-            if result.error_category == "unknown_side_effect":
-                raise RuntimeError(
-                    "Tool outcome is uncertain; this task must be reconciled before retry"
-                )
-            # Remember successful and failed calls to detect consecutive repeats.
-            last_tool_call = call_signature
-            tool_trace.append({
-                "tool_name": result.tool_name,
-                "success": result.success,
-                "output": result.output,
-                "error_category": result.error_category,
-                "error_message": result.error_message,
-            })
-            tool_calls += 1
+                    if result.error_category == "unknown_side_effect":
+                        raise RuntimeError(
+                            "Tool outcome is uncertain; this task must be reconciled before retry"
+                        )
+                    last_tool_call = call_signature
+                    result_data = {
+                        "tool_name": result.tool_name,
+                        "success": result.success,
+                        "output": result.output,
+                        "error_category": result.error_category,
+                        "error_message": result.error_message,
+                    }
+
+                tool_trace.append(result_data)
+                messages.append({
+                    "role": "tool",
+                    "tool_name": name,
+                    "content": json.dumps(result_data, ensure_ascii=False),
+                })
+                tool_calls += 1
 
     @staticmethod
     def _task_output(data: dict[str, Any], context: WorkerContext) -> TaskOutput:
@@ -372,7 +559,7 @@ class ModelWorker:
         for item in artifacts:
             if not isinstance(item, dict):
                 raise ValueError("Worker artifacts must be JSON objects")
-            name, content = item.get("name"), item.get("content")
+            name, content = item.get("name") or item.get("path"), item.get("content")
             media_type = item.get("media_type", "text/plain")
             if (
                 not isinstance(name, str) or not name.strip()
@@ -427,6 +614,7 @@ def _has_implementation_evidence(output: TaskOutput) -> bool:
 class ModelVerifier:
     def __init__(self, provider: ModelProvider) -> None:
         self.provider = provider
+        self.agent_model = getattr(provider, "agent_model", None)
 
     def verify(self, task: Task, output: TaskOutput) -> Verification:
         if (
@@ -464,8 +652,13 @@ class ModelVerifier:
             response_format=VERIFIER_RESPONSE_SCHEMA,
             metadata=(("role", "verifier"),),
         )
-        data = _json_object(self.provider.generate(request).content, "Verifier")
-        accepted, reason = data.get("accepted"), data.get("reason", "")
+        if self.agent_model is not None:
+            agent = Agent(self.agent_model, output_type=_VerifierOutput, instructions=request.system_prompt)
+            verified = agent.run_sync(request.user_prompt).output
+            accepted, reason = verified.accepted, verified.reason
+        else:
+            data = _json_object(self.provider.generate(request).content, "Verifier")
+            accepted, reason = data.get("accepted"), data.get("reason", "")
         if not isinstance(accepted, bool) or not isinstance(reason, str):
             raise ValueError("Verifier response has an invalid schema")
         return Verification(accepted=accepted, reason=reason)

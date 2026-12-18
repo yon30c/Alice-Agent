@@ -32,7 +32,7 @@ Both capabilities use the same task orchestration and execution engine.
 
 The first runtime foundation is in place:
 
-- Python package with no runtime dependencies.
+- Python package with PydanticAI as the model interaction layer.
 - SQLite persistence for objectives, task graphs, artifacts, and lifecycle events.
 - Dependency and parent-hierarchy validation, including cycle detection.
 - Enforced task-state transitions and recovery of interrupted in-flight tasks.
@@ -48,7 +48,7 @@ The first runtime foundation is in place:
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
 - An explicit tool registry/executor with argument validation, structured results, and approval gates for write/destructive capabilities.
 - Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
-- Optional bounded model-driven tool loop inside a task execution; tool results are passed explicitly to the next stateless model request.
+- PydanticAI manages bounded native tool-calling loops inside a worker invocation; the surrounding runtime discards that model context when the task attempt ends.
 - Application-controlled approval callback for write/destructive tools; model requests cannot approve themselves.
 - SQLite durable action journal records approved write/destructive calls before execution and records their outcomes.
 - Interrupted in-flight tool calls become `unknown`; tasks with tool activity are blocked for reconciliation rather than retried.
@@ -57,11 +57,11 @@ The first runtime foundation is in place:
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
-The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real external tool adapters and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
+The model roles use PydanticAI Agents over Ollama's native `/api/chat` endpoint through PydanticAI's `FunctionModel` adapter. Each planner, worker, and verifier invocation creates a fresh Agent; native timeout, context length, generation options, output-token budget, thinking, and keep-alive settings remain available. Worker tools are built from the existing registry schemas and delegate execution to the guarded ToolExecutor, preserving approval and durable-journal rules. The older stateless provider path remains available for deterministic unit-test fakes.
 
 ## Development
 
-Install in editable mode and run the standard-library test suite:
+Install in editable mode and run the test suite:
 
 ```bash
 python -m pip install -e .
