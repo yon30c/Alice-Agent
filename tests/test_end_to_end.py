@@ -6,7 +6,7 @@ from pathlib import Path
 from alice_agent.core import Artifact, Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
-from alice_agent.runtime import SequentialRunner
+from alice_agent.runtime import SequentialRunner, TaskOutput, Verification
 
 
 class CapturingWorker:
