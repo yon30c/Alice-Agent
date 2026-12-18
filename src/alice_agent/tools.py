@@ -126,7 +126,7 @@ class ToolExecutor:
     def execute(self, call: ToolCall, *, approved: bool = False) -> ToolResult:
         try:
             definition = self.validate(call)
-            if definition.permission != ToolPermission.READ_ONLY and not approved:
+            if definition.permission != ToolPermission.READ_ONLY and approved is not True:
                 raise ToolError(
                     f"Tool '{call.name}' requires explicit approval "
                     f"for permission '{definition.permission.value}'"
