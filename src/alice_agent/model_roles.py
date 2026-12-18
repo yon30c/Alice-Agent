@@ -233,6 +233,7 @@ class ModelWorker:
                 user_prompt=json.dumps(task_payload, ensure_ascii=False),
                 response_format=WORKER_RESPONSE_SCHEMA,
                 metadata=(("role", "worker"),),
+                options={"repeat_penalty": 1.1},
             )
             data = _json_object(self.provider.generate(request).content, "Worker")
             return self._task_output(data, context)
@@ -270,6 +271,7 @@ class ModelWorker:
                 }, ensure_ascii=False),
                 response_format=TOOL_WORKER_RESPONSE_SCHEMA,
                 metadata=(("role", "worker"),),
+                options={"repeat_penalty": 1.1},
             )
             data = _json_object(self.provider.generate(request).content, "Worker")
             response_type = data.get("type")
