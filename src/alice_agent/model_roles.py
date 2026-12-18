@@ -403,13 +403,7 @@ class ModelWorker:
                                 "recover in a new attempt instead of spending the "
                                 "remaining tool-call budget."
                             )
-                    return {
-                        "tool_name": result.tool_name,
-                        "success": result.success,
-                        "output": result.output,
-                        "error_category": result.error_category,
-                        "error_message": result.error_message,
-                    }
+                    return result.to_observation()
 
                 return invoke
 
@@ -556,13 +550,7 @@ class ModelWorker:
                             "Tool outcome is uncertain; this task must be reconciled before retry"
                         )
                     last_tool_call = call_signature
-                    result_data = {
-                        "tool_name": result.tool_name,
-                        "success": result.success,
-                        "output": result.output,
-                        "error_category": result.error_category,
-                        "error_message": result.error_message,
-                    }
+                    result_data = result.to_observation()
 
                 tool_trace.append(result_data)
                 messages.append({
