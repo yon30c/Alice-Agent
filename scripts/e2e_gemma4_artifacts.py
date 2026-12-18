@@ -9,6 +9,7 @@ Run: python scripts/e2e_gemma4_artifacts.py
 """
 
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -29,15 +30,15 @@ class LoggingProvider:
     def generate(self, request):
         role = dict(request.metadata).get("role", "model")
         print(
-            f"\\n========== GEMMA {role.upper()} START =========="
-            f"\\nPrompt characters: {len(request.user_prompt)}",
+            f"\n========== GEMMA {role.upper()} START =========="
+            f"\nPrompt characters: {len(request.user_prompt)}",
             flush=True,
         )
         response = self.provider.generate(request)
         print(
             f"========== GEMMA {role.upper()} FINISHED =========="
-            f"\\nResponse: {response.content}"
-            f"\\nMetadata: {dict(response.metadata)}",
+            f"\nResponse: {response.content}"
+            f"\nMetadata: {dict(response.metadata)}",
             flush=True,
         )
         return response
@@ -51,8 +52,8 @@ class RecordingWorker:
     def execute(self, context):
         self.contexts.append(context)
         print(
-            f"\\nWORKER TASK: {context.task.title}"
-            f"\\nINPUT ARTIFACTS: "
+            f"\nWORKER TASK: {context.task.title}"
+            f"\nINPUT ARTIFACTS: "
             f"{[(item.name, item.media_type, len(item.content)) for item in context.input_artifacts]}",
             flush=True,
         )
@@ -151,13 +152,13 @@ def main():
         None,
     )
 
-    print("\\n========== ARTIFACT E2E RESULT ==========")
+    print("\n========== ARTIFACT E2E RESULT ==========")
     print(f"Completed tasks: {completed}")
     print(f"Source status: {statuses[source.id].value}")
     print(f"Dependent status: {statuses[dependent.id].value}")
     print(f"Source result: {source_result}")
     print(f"Persisted artifacts: {[(a.name, a.media_type, len(a.content)) for a in persisted_artifacts]}")
-    print(f"Persisted artifact content:\\n{source_artifact.content if source_artifact else None}")
+    print(f"Persisted artifact content:\n{source_artifact.content if source_artifact else None}")
     print(f"Dependent result: {dependent_result}")
     print(
         "Dependent input artifacts: "
@@ -184,7 +185,10 @@ def main():
         "Reference checksum: 84",
         "Multiplier: 3",
     )
-    if any(fact not in source_artifact.content for fact in required_facts):
+    # Markdown may bold field labels (for example, **Label:** value).
+    # Ignore presentation markup while still checking every exact fact.
+    normalized_content = re.sub(r"[*_`]", "", source_artifact.content)
+    if any(fact not in normalized_content for fact in required_facts):
         raise SystemExit("FAILED: persisted artifact is missing required content")
     if dependent_context.input_artifacts != (source_artifact,):
         raise SystemExit("FAILED: dependent worker did not receive the exact persisted artifact")
@@ -193,7 +197,7 @@ def main():
     if any(value not in dependent_result for value in ("ORBIT-27", "Santiago", "84", "3", "252")):
         raise SystemExit("FAILED: dependent result did not transform the artifact data")
 
-    print("\\nGEMMA 4 E4B ARTIFACT E2E PASSED")
+    print("\nGEMMA 4 E4B ARTIFACT E2E PASSED")
 
 
 if __name__ == "__main__":
