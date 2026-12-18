@@ -32,7 +32,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_write_requires_approval_and_journal(self):
         result = self.executor.execute(ToolCall(
             "write_file", {"path": "a.txt", "content": "hello"}
-        ))
+        ), approved=True)
         self.assertFalse(result.success)
         self.assertEqual(result.error_category, "ToolError")
         self.assertFalse((self.root / "a.txt").exists())
