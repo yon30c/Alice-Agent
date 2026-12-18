@@ -121,9 +121,14 @@ class ActionJournalTests(unittest.TestCase):
             "remember", {"key": "answer", "value": "42"},
         )
         self.store.finish_tool_invocation(
-            first.id, status="succeeded", output={"stored": True}
+            first.id, status="unknown",
+            error_category="interrupted", error_message="External outcome uncertain",
         )
         self.store.set_task_status(self.task.id, TaskStatus.BLOCKED)
+        self.store.reconcile_tool_invocation(
+            first.id, outcome="succeeded", output={"stored": True},
+            note="Verified the external record already exists.",
+        )
         self.store.resume_blocked_task(self.task.id)
         self.store.set_task_status(self.task.id, TaskStatus.RUNNING)
         next_attempt = self.store.start_attempt(self.task.id)
