@@ -10,7 +10,6 @@ from .core import Artifact, Task
 from .providers import ModelProvider, ModelRequest
 from .response_schemas import (
     PLANNER_RESPONSE_SCHEMA,
-    TOOL_WORKER_RESPONSE_SCHEMA,
     VERIFIER_RESPONSE_SCHEMA,
     WORKER_RESPONSE_SCHEMA,
 )
