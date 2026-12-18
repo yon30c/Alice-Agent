@@ -99,6 +99,78 @@ class AttemptLifecycleTests(unittest.TestCase):
                 TaskStatus.FAILED,
             )
 
+    def test_interruption_during_verification_recovers_in_fresh_attempt(self):
+        class SimulatedProcessCrash(BaseException):
+            pass
+
+        class CrashOnceVerifier:
+            def __init__(self):
+                self.calls = 0
+
+            def verify(self, task, output):
+                self.calls += 1
+                if self.calls == 1:
+                    raise SimulatedProcessCrash("process stopped during verification")
+                return Verification(True, "accepted after restart")
+
+        class ChangingWorker:
+            def __init__(self):
+                self.calls = []
+
+            def execute(self, context):
+                self.calls.append(context)
+                number = len(self.calls)
+                return TaskOutput(
+                    f"Result from attempt {number}",
+                    ( __import__("alice_agent.core", fromlist=["Artifact"]).Artifact(
+                        context.task.id, f"artifact-{number}", f"content-{number}"
+                    ),),
+                )
+
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "agent.db"
+            store = SQLiteStore(database)
+            objective = Objective("Recover verification", "Do not trust an interrupted verification")
+            task = Task(objective.id, "Work", "Produce a result", ("Result is accepted",))
+            store.create_objective(objective, [task])
+            worker = ChangingWorker()
+            verifier = CrashOnceVerifier()
+
+            runner = SequentialRunner(store, worker, verifier, max_attempts=2)
+            with self.assertRaises(SimulatedProcessCrash):
+                runner.run_ready(objective.id)
+
+            # The worker output was persisted, but the task was never verified.
+            self.assertEqual(store.get_task_statuses(objective.id)[task.id], TaskStatus.VERIFYING)
+            self.assertEqual(store.get_result(task.id), "Result from attempt 1")
+            self.assertEqual(
+                [item.content for item in store.get_artifacts(task.id)], ["content-1"]
+            )
+            self.assertEqual(store.get_attempts(task.id)[0].status, "running")
+
+            # A new store/runner represents a process restart. Recovery must not
+            # treat the saved-but-unverified result as completed.
+            restarted_store = SQLiteStore(database)
+            restarted_runner = SequentialRunner(
+                restarted_store, worker, verifier, max_attempts=2
+            )
+            self.assertEqual(restarted_runner.run_ready(objective.id), 1)
+
+            attempts = restarted_store.get_attempts(task.id)
+            self.assertEqual([item.status for item in attempts], ["failed", "succeeded"])
+            self.assertEqual(attempts[0].error_category, "interrupted")
+            self.assertEqual(
+                restarted_store.get_task_statuses(objective.id)[task.id],
+                TaskStatus.COMPLETED,
+            )
+            self.assertEqual(restarted_store.get_result(task.id), "Result from attempt 2")
+            self.assertEqual(
+                [item.content for item in restarted_store.get_artifacts(task.id)],
+                ["content-2"],
+            )
+            self.assertEqual(len(worker.calls), 2)
+            self.assertTrue(all(context.conversation == () for context in worker.calls))
+
     def test_planner_retries_with_durable_failure_feedback(self):
         with tempfile.TemporaryDirectory() as directory:
             store, objective, task = self.make_store(directory)
