@@ -1,4 +1,4 @@
-"""Stateless Ollama adapter using only Python's standard library."""
+"""Stateless Ollama adapter using the native /api/chat protocol."""
 
 from __future__ import annotations
 
@@ -7,15 +7,11 @@ from typing import Mapping
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .providers import ModelRequest, ModelResponse
+from .providers import ModelRequest, ModelResponse, ModelToolCall
 
 
 class OllamaProvider:
-    """Generate one response per request through Ollama's /api/generate endpoint.
-
-    No chat/session identifier or previous messages are sent. Context is limited
-    to the system and user prompts in the current ModelRequest.
-    """
+    """Make one stateless chat completion; callers own any per-task history."""
 
     def __init__(
         self,
@@ -37,13 +33,22 @@ class OllamaProvider:
         self.keep_alive = keep_alive
 
     def generate(self, request: ModelRequest) -> ModelResponse:
+        messages = (
+            [dict(message) for message in request.messages]
+            if request.messages
+            else [
+                {"role": "system", "content": request.system_prompt},
+                {"role": "user", "content": request.user_prompt},
+            ]
+        )
         payload: dict[str, object] = {
             "model": self.model,
-            "system": request.system_prompt,
-            "prompt": request.user_prompt,
+            "messages": messages,
             "stream": False,
-            "think": False,
+            "think": True,
         }
+        if request.tools:
+            payload["tools"] = [dict(tool) for tool in request.tools]
         if request.response_format == "json":
             payload["format"] = "json"
         elif request.response_format == "text":
@@ -63,7 +68,7 @@ class OllamaProvider:
 
         body = json.dumps(payload).encode("utf-8")
         http_request = Request(
-            f"{self.base_url}/api/generate",
+            f"{self.base_url}/api/chat",
             data=body,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -84,8 +89,26 @@ class OllamaProvider:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise RuntimeError("Ollama returned invalid JSON") from exc
-        if not isinstance(data, dict) or not isinstance(data.get("response"), str):
-            raise RuntimeError("Ollama response is missing its text content")
+        message = data.get("message") if isinstance(data, dict) else None
+        if not isinstance(message, dict) or not isinstance(message.get("content", ""), str):
+            raise RuntimeError("Ollama response is missing its message content")
+
+        raw_calls = message.get("tool_calls", [])
+        if not isinstance(raw_calls, list):
+            raise RuntimeError("Ollama returned invalid tool calls")
+        tool_calls = []
+        for item in raw_calls:
+            function = item.get("function") if isinstance(item, dict) else None
+            if not isinstance(function, dict):
+                raise RuntimeError("Ollama returned a malformed tool call")
+            name, arguments = function.get("name"), function.get("arguments")
+            if not isinstance(name, str) or not isinstance(arguments, dict):
+                raise RuntimeError("Ollama returned invalid tool-call arguments")
+            tool_calls.append(ModelToolCall(
+                name=name,
+                arguments=arguments,
+                call_id=item.get("id") if isinstance(item.get("id"), str) else None,
+            ))
 
         metadata = tuple(
             (key, str(data[key]))
@@ -95,4 +118,8 @@ class OllamaProvider:
             )
             if key in data
         )
-        return ModelResponse(content=data["response"], metadata=metadata)
+        return ModelResponse(
+            content=message.get("content", ""),
+            metadata=metadata,
+            tool_calls=tuple(tool_calls),
+        )
