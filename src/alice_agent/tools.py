@@ -42,6 +42,10 @@ class ToolResult:
     error_message: str | None = None
 
 
+class UncertainToolOutcome(RuntimeError):
+    """A handler may have changed the outside world but its outcome is uncertain."""
+
+
 class ToolError(ValueError):
     """Raised when a proposed tool call is invalid or not permitted."""
 
@@ -165,7 +169,9 @@ class ToolExecutor:
                         error_category=type(exc).__name__,
                         error_message="Handler raised after invocation began; external effect may have occurred",
                     )
-                raise
+                raise UncertainToolOutcome(
+                    "Tool handler failed after invocation began; external effect may have occurred"
+                ) from exc
             try:
                 json.dumps(output, ensure_ascii=False, allow_nan=False)
             except (TypeError, ValueError) as exc:
@@ -175,17 +181,27 @@ class ToolExecutor:
                         error_category=type(exc).__name__,
                         error_message="Handler returned a non-serializable result; side effect may have occurred",
                     )
-                raise
+                raise UncertainToolOutcome(
+                    "Tool output could not be recorded safely; external effect may have occurred"
+                ) from exc
             if invocation is not None:
-                self.journal.finish_tool_invocation(
-                    invocation.id, status="succeeded", output=output
-                )
+                try:
+                    self.journal.finish_tool_invocation(
+                        invocation.id, status="succeeded", output=output
+                    )
+                except Exception as exc:
+                    raise UncertainToolOutcome(
+                        "Tool completed but its outcome could not be journaled"
+                    ) from exc
             return ToolResult(tool_name=call.name, success=True, output=output)
         except Exception as exc:
             return ToolResult(
                 tool_name=call.name,
                 success=False,
-                error_category=type(exc).__name__,
+                error_category=(
+                    "unknown_side_effect" if isinstance(exc, UncertainToolOutcome)
+                    else type(exc).__name__
+                ),
                 error_message=str(exc).strip()[:1000] or type(exc).__name__,
             )
 
