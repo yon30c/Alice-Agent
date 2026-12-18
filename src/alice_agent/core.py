@@ -669,10 +669,15 @@ class SQLiteStore:
         )
         with self._connect() as db:
             row = db.execute(
-                "SELECT * FROM tool_invocations WHERE id = ?", (invocation_id,)
+                """SELECT i.*, t.status AS task_status
+                FROM tool_invocations i JOIN tasks t ON t.id = i.task_id
+                WHERE i.id = ?""",
+                (invocation_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(invocation_id)
+            if row["task_status"] != TaskStatus.BLOCKED.value:
+                raise ValueError("Tool actions can be reconciled only while the task is blocked")
             if row["status"] != "unknown":
                 raise ValueError("Only unknown tool invocations can be reconciled")
             db.execute(
