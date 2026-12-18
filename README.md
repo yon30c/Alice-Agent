@@ -53,6 +53,7 @@ The first runtime foundation is in place:
 - SQLite durable action journal records approved tool calls before execution and records their outcomes.
 - Interrupted in-flight tool calls become `unknown`; tasks with tool activity are blocked for reconciliation rather than retried.
 - Write/destructive tool definitions require a durable journal by default; local fake tools can explicitly opt out.
+- Blocked tasks require explicit reconciliation of every invocation before resuming; previously confirmed identical writes are not executed again.
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
