@@ -1,0 +1,164 @@
+"""Small, explicit tool registry and guarded execution boundary.
+
+Tool calls are data. Only registered Python callables execute, arguments are
+validated before invocation, and non-read-only tools require explicit approval.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+import json
+from typing import Any, Callable, Mapping
+
+
+class ToolPermission(StrEnum):
+    READ_ONLY = "read_only"
+    WRITE = "write"
+    DESTRUCTIVE = "destructive"
+
+
+@dataclass(frozen=True)
+class ToolDefinition:
+    name: str
+    description: str
+    input_schema: Mapping[str, Any]
+    handler: Callable[[dict[str, Any]], Any]
+    permission: ToolPermission = ToolPermission.READ_ONLY
+
+
+@dataclass(frozen=True)
+class ToolCall:
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    tool_name: str
+    success: bool
+    output: Any = None
+    error_category: str | None = None
+    error_message: str | None = None
+
+
+class ToolError(ValueError):
+    """Raised when a proposed tool call is invalid or not permitted."""
+
+
+def _validate_schema_definition(schema: Mapping[str, Any]) -> None:
+    if schema.get("type") != "object":
+        raise ValueError("Tool input schema must have type 'object'")
+    properties = schema.get("properties", {})
+    required = schema.get("required", [])
+    if not isinstance(properties, dict) or not isinstance(required, list):
+        raise ValueError("Tool schema properties and required must be valid")
+    if not all(isinstance(key, str) for key in properties):
+        raise ValueError("Tool schema property names must be strings")
+    if not all(isinstance(key, str) and key in properties for key in required):
+        raise ValueError("Tool schema required entries must name declared properties")
+    supported = {"string", "integer", "number", "boolean", "object", "array", "null"}
+    for name, definition in properties.items():
+        if not isinstance(definition, dict) or definition.get("type") not in supported:
+            raise ValueError(f"Unsupported schema for property: {name}")
+
+
+def _validate_value(value: Any, expected: str) -> bool:
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "null":
+        return value is None
+    return False
+
+
+class ToolRegistry:
+    """In-memory registry of explicitly trusted tool implementations."""
+
+    def __init__(self) -> None:
+        self._tools: dict[str, ToolDefinition] = {}
+
+    def register(self, definition: ToolDefinition) -> None:
+        if not definition.name or not definition.name.replace("_", "").isalnum():
+            raise ValueError("Tool name must contain only letters, digits, and underscores")
+        if not definition.description.strip():
+            raise ValueError("Tool description cannot be empty")
+        if definition.name in self._tools:
+            raise ValueError(f"Tool already registered: {definition.name}")
+        if not callable(definition.handler):
+            raise ValueError("Tool handler must be callable")
+        _validate_schema_definition(definition.input_schema)
+        self._tools[definition.name] = definition
+
+    def get(self, name: str) -> ToolDefinition:
+        try:
+            return self._tools[name]
+        except KeyError as exc:
+            raise ToolError(f"Unknown tool: {name}") from exc
+
+    def definitions(self) -> tuple[ToolDefinition, ...]:
+        return tuple(self._tools.values())
+
+
+class ToolExecutor:
+    """Validate and invoke one registered tool; never retries side effects."""
+
+    def __init__(self, registry: ToolRegistry) -> None:
+        self.registry = registry
+
+    def execute(self, call: ToolCall, *, approved: bool = False) -> ToolResult:
+        try:
+            definition = self.registry.get(call.name)
+            self._validate_arguments(definition, call.arguments)
+            if definition.permission != ToolPermission.READ_ONLY and not approved:
+                raise ToolError(
+                    f"Tool '{call.name}' requires explicit approval "
+                    f"for permission '{definition.permission.value}'"
+                )
+            output = definition.handler(dict(call.arguments))
+            # Tool outputs must be serializable so they can be persisted safely.
+            json.dumps(output, ensure_ascii=False, allow_nan=False)
+            return ToolResult(tool_name=call.name, success=True, output=output)
+        except Exception as exc:
+            return ToolResult(
+                tool_name=call.name,
+                success=False,
+                error_category=type(exc).__name__,
+                error_message=str(exc).strip()[:1000] or type(exc).__name__,
+            )
+
+    @staticmethod
+    def _validate_arguments(
+        definition: ToolDefinition, arguments: dict[str, Any]
+    ) -> None:
+        if not isinstance(arguments, dict):
+            raise ToolError("Tool arguments must be a JSON object")
+        schema = definition.input_schema
+        properties = schema.get("properties", {})
+        required = schema.get("required", [])
+        missing = set(required) - arguments.keys()
+        if missing:
+            raise ToolError(f"Missing required arguments: {sorted(missing)}")
+        if schema.get("additionalProperties", False) is False:
+            extra = arguments.keys() - properties.keys()
+            if extra:
+                raise ToolError(f"Unexpected arguments: {sorted(extra)}")
+        for name, value in arguments.items():
+            if name not in properties:
+                continue
+            expected = properties[name]["type"]
+            if not _validate_value(value, expected):
+                raise ToolError(
+                    f"Argument '{name}' must have type '{expected}'"
+                )
+            if "enum" in properties[name] and value not in properties[name]["enum"]:
+                raise ToolError(f"Argument '{name}' is not an allowed value")
