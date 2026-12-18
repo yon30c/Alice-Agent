@@ -147,7 +147,7 @@ class ModelToolLoopTests(unittest.TestCase):
         repeated = json.loads(provider.requests[2].user_prompt)["tool_results"][-1]
         self.assertEqual(repeated["error_category"], "RepeatedToolCall")
 
-    def test_repeated_successful_tool_call_is_reported_to_model(self):
+    def test_repeated_successful_tool_call_gets_one_warning_then_can_recover(self):
         response = json.dumps({
             "type": "tool_call",
             "name": "add",
@@ -169,6 +169,21 @@ class ModelToolLoopTests(unittest.TestCase):
         self.assertEqual(trace[0]["output"], {"sum": 42})
         repeated = trace[-1]
         self.assertEqual(repeated["error_category"], "RepeatedToolCall")
+
+    def test_repeated_tool_call_loop_is_stopped_after_one_warning(self):
+        response = json.dumps({
+            "type": "tool_call",
+            "name": "add",
+            "arguments": {"left": 19, "right": 23},
+        })
+        provider = FakeModelProvider([response, response, response])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=10)
+
+        with self.assertRaisesRegex(RuntimeError, "Agent stuck: repeated tool call"):
+            worker.execute(self.make_context())
+
+        self.assertEqual(len(provider.requests), 3)
 
     def test_tool_call_limit_is_enforced(self):
         response = json.dumps({
