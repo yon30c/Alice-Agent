@@ -164,9 +164,10 @@ class ModelToolLoopTests(unittest.TestCase):
         output = worker.execute(self.make_context())
 
         self.assertEqual(output.result, "Used the previous result.")
-        self.assertEqual(state.get("last_sum"), 42)
         self.assertEqual(len(provider.requests), 3)
-        repeated = json.loads(provider.requests[2].user_prompt)["tool_results"][-1]
+        trace = json.loads(provider.requests[2].user_prompt)["tool_results"]
+        self.assertEqual(trace[0]["output"], {"sum": 42})
+        repeated = trace[-1]
         self.assertEqual(repeated["error_category"], "RepeatedToolCall")
 
     def test_tool_call_limit_is_enforced(self):
