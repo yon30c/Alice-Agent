@@ -35,30 +35,133 @@ class OllamaProvider:
 
     @property
     def agent_model(self):
-        """Build the PydanticAI Ollama model using the proven OpenAI-compatible endpoint."""
+        """Bridge PydanticAI Agents to Ollama's native /api/chat protocol."""
         if self._agent_model is None:
-            from pydantic_ai.models.ollama import OllamaModel
-            from pydantic_ai.providers.ollama import OllamaProvider as PydanticOllamaProvider
-
-            options = dict(self.options)
-            options.setdefault("repeat_penalty", 1.1)
-            max_tokens = options.pop("num_predict", None)
-            extra_body: dict[str, object] = {}
-            if options:
-                extra_body["options"] = options
-            if self.keep_alive is not None:
-                extra_body["keep_alive"] = self.keep_alive
-            settings: dict[str, object] = {"timeout": self.timeout}
-            if max_tokens is not None:
-                settings["max_tokens"] = max_tokens
-            if extra_body:
-                settings["extra_body"] = extra_body
-            api_base = self.base_url if self.base_url.endswith("/v1") else f"{self.base_url}/v1"
-            self._agent_model = OllamaModel(
-                self.model,
-                provider=PydanticOllamaProvider(base_url=api_base),
-                settings=settings,
+            from pydantic_ai.messages import (
+                ModelRequest as AgentModelRequest,
+                ModelResponse as AgentModelResponse,
+                RetryFeedbackPart,
+                RetryPromptPart,
+                SystemPromptPart,
+                TextPart,
+                ToolCallPart,
+                ToolReturnPart,
+                UserPromptPart,
             )
+            from pydantic_ai.models.function import FunctionModel
+            from pydantic_ai.usage import RequestUsage
+
+            def request(messages, info):
+                native_messages: list[dict[str, object]] = []
+                for message in messages:
+                    if isinstance(message, AgentModelRequest):
+                        for part in message.parts:
+                            if isinstance(part, SystemPromptPart):
+                                native_messages.append({"role": "system", "content": part.content})
+                            elif isinstance(part, UserPromptPart):
+                                prompt = part.content
+                                native_messages.append({
+                                    "role": "user",
+                                    "content": prompt if isinstance(prompt, str) else json.dumps(prompt, ensure_ascii=False, default=str),
+                                })
+                            elif isinstance(part, ToolReturnPart):
+                                returned = part.content
+                                native_messages.append({
+                                    "role": "tool",
+                                    "tool_name": part.tool_name,
+                                    "content": returned if isinstance(returned, str) else json.dumps(returned, ensure_ascii=False, default=str),
+                                })
+                            elif isinstance(part, (RetryFeedbackPart, RetryPromptPart)):
+                                feedback = part.content
+                                native_messages.append({
+                                    "role": "user",
+                                    "content": feedback if isinstance(feedback, str) else json.dumps(feedback, ensure_ascii=False, default=str),
+                                })
+                    elif isinstance(message, AgentModelResponse):
+                        assistant: dict[str, object] = {"role": "assistant", "content": ""}
+                        text_parts = [part.content for part in message.parts if isinstance(part, TextPart)]
+                        if text_parts:
+                            assistant["content"] = "".join(text_parts)
+                        calls = []
+                        for part in message.parts:
+                            if isinstance(part, ToolCallPart):
+                                arguments = part.args
+                                if isinstance(arguments, str):
+                                    arguments = json.loads(arguments)
+                                calls.append({
+                                    "id": part.tool_call_id,
+                                    "function": {
+                                        "name": part.tool_name,
+                                        "arguments": arguments or {},
+                                    },
+                                })
+                        if calls:
+                            assistant["tool_calls"] = calls
+                        native_messages.append(assistant)
+
+                params = info.model_request_parameters
+                native_tools = []
+                for definition in (*info.function_tools, *info.output_tools):
+                    native_tools.append({
+                        "type": "function",
+                        "function": {
+                            "name": definition.name,
+                            "description": definition.description or "",
+                            "parameters": dict(definition.parameters_json_schema),
+                        },
+                    })
+
+                response_format: str | Mapping[str, object] = "text"
+                if params.output_mode == "native" and params.output_object is not None:
+                    response_format = dict(params.output_object.json_schema)
+
+                request_options: dict[str, object] = {}
+                settings = info.model_settings or {}
+                for key in (
+                    "temperature", "top_p", "top_k", "seed", "repeat_penalty",
+                    "repeat_last_n", "num_ctx", "num_predict", "num_batch",
+                    "num_gpu", "num_keep",
+                ):
+                    if key in settings:
+                        request_options[key] = settings[key]
+                if "max_tokens" in settings:
+                    request_options["num_predict"] = settings["max_tokens"]
+                if "stop_sequences" in settings:
+                    request_options["stop"] = settings["stop_sequences"]
+
+                response = self.generate(ModelRequest(
+                    system_prompt="",
+                    user_prompt="",
+                    response_format=response_format,
+                    options=request_options,
+                    messages=tuple(native_messages),
+                    tools=tuple(native_tools),
+                ))
+
+                parts = []
+                if response.content:
+                    parts.append(TextPart(response.content))
+                for call in response.tool_calls:
+                    call_kwargs = {
+                        "tool_name": call.name,
+                        "args": call.arguments,
+                    }
+                    if call.call_id:
+                        call_kwargs["tool_call_id"] = call.call_id
+                    parts.append(ToolCallPart(**call_kwargs))
+
+                metadata = dict(response.metadata)
+                usage = RequestUsage(
+                    input_tokens=int(metadata.get("prompt_eval_count", 0)),
+                    output_tokens=int(metadata.get("eval_count", 0)),
+                )
+                return AgentModelResponse(
+                    parts=parts,
+                    usage=usage,
+                    model_name=self.model,
+                )
+
+            self._agent_model = FunctionModel(request, model_name=self.model)
         return self._agent_model
 
     def generate(self, request: ModelRequest) -> ModelResponse:
