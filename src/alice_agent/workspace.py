@@ -21,8 +21,13 @@ class Workspace:
         self.root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, value: str, *, allow_root: bool = False) -> Path:
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError("path must be a non-empty relative path")
+        if not isinstance(value, str):
+            raise ValueError("path must be a relative path")
+        if not value.strip():
+            if allow_root:
+                value = "."
+            else:
+                raise ValueError("path must be a non-empty relative path")
         candidate = Path(value)
         if candidate.is_absolute():
             raise ValueError("absolute paths are not allowed")
