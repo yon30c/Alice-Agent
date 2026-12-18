@@ -48,8 +48,8 @@ class ProviderTests(unittest.TestCase):
         task = Task(objective.id, "Large task", "Too broad", ("Complete",))
         provider = FakeModelProvider([
             '{"should_decompose": true, "tasks": ['
-            '{"title": "Part 1", "description": "First", '
-            '"acceptance_criteria": ["First done"]}]}'
+            '{"key": "part1", "title": "Part 1", "description": "First", '
+            '"acceptance_criteria": ["First done"], "dependencies": []}]}'
         ])
         children = ModelDecomposer(provider).decompose(task)
         self.assertEqual(len(children), 1)
