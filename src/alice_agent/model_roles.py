@@ -378,16 +378,19 @@ def _requires_implementation_evidence(task: Task) -> bool:
 
 def _has_implementation_evidence(output: TaskOutput) -> bool:
     """Require code, not a prose claim that code was created."""
-    if re.search(r"```[\w+-]*\s*\S", output.result):
+    code_pattern = re.compile(
+        r"(?m)^\s*(class|def|async\s+def|function|import|from|"
+        r"export|const|let|var|return|SELECT|CREATE\s+TABLE)\b"
+    )
+    fenced_blocks = re.findall(
+        r"```[\w+-]*\s*([\s\S]*?)```", output.result
+    )
+    if any(code_pattern.search(block) for block in fenced_blocks):
         return True
     code_extensions = {
         ".py", ".js", ".ts", ".jsx", ".tsx", ".java", ".go", ".rs",
         ".sh", ".sql", ".html", ".css", ".c", ".h", ".cpp", ".cs",
     }
-    code_pattern = re.compile(
-        r"(?m)^\s*(class|def|async\s+def|function|import|from|"
-        r"export|const|let|var|return|SELECT|CREATE\s+TABLE)\b"
-    )
     return any(
         artifact.content.strip()
         and artifact.name.casefold().endswith(tuple(code_extensions))
