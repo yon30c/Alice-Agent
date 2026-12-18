@@ -414,7 +414,7 @@ class ModelWorker:
         for item in artifacts:
             if not isinstance(item, dict):
                 raise ValueError("Worker artifacts must be JSON objects")
-            name, content = item.get("name"), item.get("content")
+            name, content = item.get("name", item.get("path")), item.get("content")
             media_type = item.get("media_type", "text/plain")
             if (
                 not isinstance(name, str) or not name.strip()
