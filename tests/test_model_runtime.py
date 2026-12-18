@@ -30,6 +30,19 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
         self.assertEqual(research.parent_id, parent.id)
         self.assertEqual(write.parent_id, parent.id)
 
+    def test_planner_prompt_requires_self_contained_supporting_tasks(self):
+        objective = Objective("Build a guide", "Produce an integrated guide.")
+        parent = Task(objective.id, "Build guide", "Build the complete guide", ("Guide exists",))
+        provider = FakeModelProvider([
+            '{"should_decompose": false, "tasks": []}'
+        ])
+
+        self.assertIsNone(ModelDecomposer(provider).decompose(parent))
+        prompt = provider.requests[0].system_prompt
+        self.assertIn("self-contained piece of supporting work", prompt)
+        self.assertIn("Never create a child for writing", prompt)
+        self.assertIn("declare that dependency", prompt)
+
     def test_runner_completes_task_through_independent_model_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteStore(Path(directory) / "agent.db")
