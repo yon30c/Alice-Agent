@@ -26,6 +26,7 @@ class EndToEndAcceptanceTests(unittest.TestCase):
             )
             store.create_objective(objective, [root])
 
+            # First process: plan the graph and complete its first child.
             first_provider = FakeModelProvider([
                 json.dumps({"should_decompose": True, "tasks": [
                     {"title": "Collect evidence", "description": "Collect the first evidence set.",
@@ -38,6 +39,10 @@ class EndToEndAcceptanceTests(unittest.TestCase):
                     {"name": "evidence", "content": "Source A supports the central finding.",
                      "media_type": "text/plain"}]}),
                 json.dumps({"accepted": True, "reason": "Evidence is present."}),
+            ])
+
+            # A genuinely new provider instance represents the restarted process.
+            resumed_provider = FakeModelProvider([
                 json.dumps({"should_decompose": False, "tasks": []}),
                 json.dumps({"result": "Evidence analyzed.", "artifacts": [
                     {"name": "analysis", "content": "The finding is consistent across the evidence.",
@@ -53,47 +58,73 @@ class EndToEndAcceptanceTests(unittest.TestCase):
 
             def make_runner(active_store, active_provider):
                 return SequentialRunner(
-                    active_store, ModelWorker(active_provider), ModelVerifier(active_provider),
-                    ModelDecomposer(active_provider), max_depth=2, max_tasks=5,
+                    active_store,
+                    ModelWorker(active_provider),
+                    ModelVerifier(active_provider),
+                    ModelDecomposer(active_provider),
+                    max_depth=2,
+                    max_tasks=5,
                     max_attempts=1,
                 )
 
-            # Persist one verified child, then stop at a process-restart boundary.
-            self.assertEqual(make_runner(store, first_provider).run_ready(objective.id, max_tasks=1), 1)
+            self.assertEqual(
+                make_runner(store, first_provider).run_ready(objective.id, max_tasks=1),
+                1,
+            )
             children = store.get_children(root.id)
             self.assertEqual(len(children), 2)
             first = children[0]
-            self.assertEqual(store.get_task_statuses(objective.id)[first.id],
-                             TaskStatus.COMPLETED)
+            self.assertEqual(
+                store.get_task_statuses(objective.id)[first.id], TaskStatus.COMPLETED
+            )
             self.assertEqual(store.get_result(first.id), "Evidence collected.")
-            self.assertEqual([a.content for a in store.get_artifacts(first.id)],
-                             ["Source A supports the central finding."])
-            self.assertEqual([a.status for a in store.get_attempts(first.id)], ["succeeded"])
+            self.assertEqual(
+                [item.content for item in store.get_artifacts(first.id)],
+                ["Source A supports the central finding."],
+            )
+            self.assertEqual(
+                [item.status for item in store.get_attempts(first.id)], ["succeeded"]
+            )
+            self.assertEqual(first_provider.remaining_responses, 0)
 
-            # New store and runner instances simulate process restart.
+            # Reopen SQLite and continue with a new runner and provider.
             restarted_store = SQLiteStore(database)
-            self.assertEqual(make_runner(restarted_store, resumed_provider).run_ready(objective.id), 2)
+            self.assertEqual(
+                make_runner(restarted_store, resumed_provider).run_ready(objective.id),
+                2,
+            )
 
             statuses = restarted_store.get_task_statuses(objective.id)
-            self.assertTrue(all(s == TaskStatus.COMPLETED for s in statuses.values()))
-            self.assertEqual(restarted_store.get_result(root.id), "Verified research brief.")
-            self.assertEqual([a.content for a in restarted_store.get_artifacts(root.id)],
-                             ["Finding, evidence, and analysis are combined."])
-
+            self.assertTrue(all(status == TaskStatus.COMPLETED for status in statuses.values()))
             self.assertEqual(
-                [dict(r.metadata)["role"] for r in first_provider.requests + resumed_provider.requests],
+                restarted_store.get_result(root.id), "Verified research brief."
+            )
+            self.assertEqual(
+                [item.content for item in restarted_store.get_artifacts(root.id)],
+                ["Finding, evidence, and analysis are combined."],
+            )
+            self.assertEqual(resumed_provider.remaining_responses, 0)
+
+            roles = [
+                dict(request.metadata)["role"]
+                for request in first_provider.requests + resumed_provider.requests
+            ]
+            self.assertEqual(
+                roles,
                 ["decomposer", "decomposer", "worker", "verifier",
                  "decomposer", "worker", "verifier", "worker", "verifier"],
             )
-            self.assertEqual(first_provider.remaining_responses, 0)
-            self.assertEqual(resumed_provider.remaining_responses, 0)
 
-            # Synthesis receives selected durable child outputs, never a transcript.
+            # Synthesis receives persisted child outputs, not conversation history.
             payload = json.loads(resumed_provider.requests[-2].user_prompt)
-            self.assertEqual([value for _, value in payload["child_results"]],
-                             ["Evidence collected.", "Evidence analyzed."])
-            self.assertEqual({item["name"] for item in payload["child_artifacts"]},
-                             {"evidence", "analysis"})
+            self.assertEqual(
+                [value for _, value in payload["child_results"]],
+                ["Evidence collected.", "Evidence analyzed."],
+            )
+            self.assertEqual(
+                {item["name"] for item in payload["child_artifacts"]},
+                {"evidence", "analysis"},
+            )
             self.assertNotIn("conversation", payload)
             self.assertNotIn("messages", payload)
 
