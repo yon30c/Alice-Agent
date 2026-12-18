@@ -12,6 +12,8 @@ Status: initial runtime, stateless model roles, and Ollama adapter implemented; 
 
 ## 2. Build order
 
+The runtime foundation is implemented, but the first end-to-end acceptance milestone is **not yet proven**. Do not treat unit coverage or the presence of individual components as evidence that the complete lifecycle works across process restarts.
+
 ### Stage 1 — Domain and persistence
 - [x] Define Objective, Task, and Artifact records.
 - [x] Implement SQLite persistence for objectives, task graphs, artifacts, and events.
@@ -29,7 +31,7 @@ Status: initial runtime, stateless model roles, and Ollama adapter implemented; 
 - [x] Give each retry a fresh context with concise prior failure notes.
 - [x] Mark unfinished attempts as interrupted during recovery.
 - [x] Test transient worker failure, verification rejection, retry exhaustion, and interrupted-attempt recovery.
-- [ ] Add bounded retry policy for planner/decomposer calls and backoff.
+- [x] Add bounded retry policy for planner/decomposer calls and optional capped backoff.
 - [ ] Expand crash-boundary recovery acceptance scenarios.
 
 ### Stage 3 — Ollama adapter
