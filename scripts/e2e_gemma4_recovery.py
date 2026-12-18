@@ -65,8 +65,8 @@ def make_runner(store):
         timeout=300,
         options={
             "temperature": 0,
-            "num_ctx": 16384,
-            "num_predict": 6144,
+            "num_ctx": int(os.environ.get("ALICE_AGENT_NUM_CTX", "16384")),
+            "num_predict": int(os.environ.get("ALICE_AGENT_NUM_PREDICT", "6144")),
         },
         keep_alive="5m",
     )
