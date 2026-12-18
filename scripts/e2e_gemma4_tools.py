@@ -6,7 +6,6 @@ Usage:
 The model must call the registered add tool, use its result, and return a
 verified final answer. No external side effects are available to this test.
 """
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -23,16 +22,17 @@ class LoggingProvider:
         self.provider = provider
 
     def generate(self, request):
+        role = dict(request.metadata).get("role", "model")
         print(
-            "\n========== GEMMA WORKER GENERATION START =========="
-            f"\nMetadata: {request.metadata}"
+            f"\n========== GEMMA {role.upper()} GENERATION START =========="
             f"\nPrompt characters: {len(request.user_prompt)}",
             flush=True,
         )
         response = self.provider.generate(request)
         print(
-            "========== GEMMA WORKER GENERATION FINISHED =========="
+            f"========== GEMMA {role.upper()} GENERATION FINISHED =========="
             f"\nResponse characters: {len(response.content)}"
+            f"\nResponse: {response.content}"
             f"\nResponse metadata: {dict(response.metadata)}\n",
             flush=True,
         )
@@ -75,6 +75,7 @@ def main():
         },
         keep_alive="5m",
     )
+    logged_provider = LoggingProvider(provider)
 
     objective = Objective(
         title="Gemma 4 E4B Worker tool-loop E2E",
@@ -88,8 +89,9 @@ def main():
             "Do not calculate it mentally or guess. After receiving the tool "
             "result, explain the sum in one short sentence."
         ),
+        # The verifier receives only the final output, not the tool journal.
+        # Tool invocation is asserted independently below from the handler log.
         acceptance_criteria=(
-            "The add tool is invoked with left=19 and right=23.",
             "The final result correctly reports that the sum is 42.",
         ),
     )
@@ -98,14 +100,14 @@ def main():
         store = SQLiteStore(Path(directory) / "e2e.sqlite3")
         store.create_objective(objective, [task])
         worker = ModelWorker(
-            LoggingProvider(provider),
+            logged_provider,
             ToolExecutor(registry),
             max_tool_calls=3,
         )
         runner = SequentialRunner(
             store=store,
             worker=worker,
-            verifier=ModelVerifier(provider),
+            verifier=ModelVerifier(logged_provider),
             max_attempts=1,
         )
         completed = runner.run_ready(objective.id)
@@ -118,10 +120,10 @@ def main():
     print(f"Tool invocations: {calls}")
     print(f"Final result: {result}")
 
-    if status != TaskStatus.COMPLETED or completed != 1:
-        raise SystemExit("FAILED: task did not pass worker verification")
     if calls != [(19, 23, 42)]:
         raise SystemExit("FAILED: model did not invoke add exactly once with expected arguments")
+    if status != TaskStatus.COMPLETED or completed != 1:
+        raise SystemExit("FAILED: final answer did not pass worker verification")
     if not result or "42" not in result:
         raise SystemExit("FAILED: final answer did not use the expected tool result")
 
