@@ -138,7 +138,7 @@ Read-only tools are callable directly. Write/destructive tools are denied unless
 - Retries are bounded and use backoff for repeated transient failures.
 - Repeating the same failed action without changing inputs or strategy is not considered recovery.
 - Tool invocations interrupted while running are marked `unknown`; they are never replayed automatically.
-- Unknown side effects must be reconciled before any deliberate retry of a non-idempotent action.
+- Unknown side effects must be reconciled before any deliberate retry of a non-idempotent action. Reconciliation records an operator-supplied verified outcome and note. A blocked task can return to pending only after every journaled invocation has a known outcome. On a resumed task, an identical previously confirmed write (same task, tool name, and canonical arguments) returns its recorded output instead of invoking the handler again.
 
 ## 10. First milestone acceptance criteria
 
