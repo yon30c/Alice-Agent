@@ -94,6 +94,38 @@ class ModelToolLoopTests(unittest.TestCase):
 
         self.assertEqual(state, {"answer": "42"})
 
+    def test_invalid_arguments_are_rejected_before_approval_callback(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "tool_call",
+                "name": "remember",
+                "arguments": {"key": "answer", "value": 42},
+            }),
+            json.dumps({
+                "type": "final",
+                "result": "Invalid tool arguments were rejected.",
+                "artifacts": [],
+            }),
+        ])
+        registry, state = build_fake_tool_registry()
+        approvals = []
+        worker = ModelWorker(
+            provider,
+            ToolExecutor(registry),
+            tool_approval=lambda definition, arguments: approvals.append(
+                (definition.name, arguments)
+            ) or True,
+        )
+
+        worker.execute(self.make_context())
+
+        self.assertEqual(approvals, [])
+        self.assertEqual(state, {})
+        second_input = json.loads(provider.requests[1].user_prompt)
+        self.assertFalse(second_input["tool_results"][0]["success"])
+        self.assertIn("must have type 'string'",
+                      second_input["tool_results"][0]["error_message"])
+
     def test_tool_call_limit_is_enforced(self):
         response = json.dumps({
             "type": "tool_call",
