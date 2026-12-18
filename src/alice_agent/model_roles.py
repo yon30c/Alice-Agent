@@ -198,7 +198,7 @@ class ModelWorker:
                     definition.permission == ToolPermission.READ_ONLY
                     or (
                         self.tool_approval is not None
-                        and self.tool_approval(definition, arguments)
+                        and self.tool_approval(definition, arguments) is True
                     )
                 )
             result = self.tool_executor.execute(call, approved=approved)
