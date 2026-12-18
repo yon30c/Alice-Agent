@@ -50,10 +50,12 @@ The first runtime foundation is in place:
 - Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
 - Optional bounded model-driven tool loop inside a task execution; tool results are passed explicitly to the next stateless model request.
 - Application-controlled approval callback for write/destructive tools; model requests cannot approve themselves.
+- SQLite durable action journal records approved tool calls before execution and records their outcomes.
+- Interrupted in-flight tool calls become `unknown` and are never automatically replayed.
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
-The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real tool adapters, durable action journaling for side effects, and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
+The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real external tool adapters and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
 
 ## Development
 
