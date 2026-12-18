@@ -28,6 +28,7 @@ class OllamaProviderTests(unittest.TestCase):
             "response": '{"result": "ok"}',
             "done": True,
             "eval_count": 12,
+            "done_reason": "stop",
         })
         provider = OllamaProvider(
             "test-model",
@@ -41,6 +42,7 @@ class OllamaProviderTests(unittest.TestCase):
 
         self.assertEqual(response.content, '{"result": "ok"}')
         self.assertEqual(dict(response.metadata)["eval_count"], "12")
+        self.assertEqual(dict(response.metadata)["done_reason"], "stop")
         args, kwargs = urlopen.call_args
         self.assertEqual(args[0].full_url, "http://localhost:11434/api/generate")
         self.assertEqual(kwargs["timeout"], 30)
