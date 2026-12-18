@@ -52,6 +52,10 @@ class ActionJournalTests(unittest.TestCase):
         self.assertEqual(recovered[0].id, invocation.id)
         self.assertEqual(recovered[0].status, "unknown")
         self.assertIn("may have occurred", recovered[0].error_message)
+        self.assertEqual(
+            self.store.get_task_statuses(self.objective.id)[self.task.id],
+            TaskStatus.BLOCKED,
+        )
         self.assertEqual(self.state, {})
         self.assertEqual(len(self.store.get_tool_invocations(self.task.id)), 1)
 
