@@ -46,10 +46,12 @@ The first runtime foundation is in place:
 - Bounded worker/verifier retries with a fresh context per attempt and only concise prior failure notes carried forward.
 - Interrupted in-flight attempts are marked interrupted during recovery and the task is returned to pending.
 - Separate model-backed adapters for decomposition, task execution, and verification. Each role makes its own provider call and validates its structured response.
+- An explicit tool registry/executor with argument validation, structured results, and approval gates for write/destructive capabilities.
+- Deterministic fake tools (`echo`, `add`, and an in-memory write tool) for exercising tool safety without external side effects.
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
-The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Real tool execution and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
+The stateless provider contract now has an Ollama adapter using the standard library and `/api/generate`. Model, endpoint, timeout, generation options, and keep-alive are configurable. JSON-role requests use Ollama's JSON response mode. The adapter sends only the current request and never carries conversation history. Connecting model-generated tool calls to the worker loop, real tool adapters, and stronger crash-boundary recovery scenarios remain future work. No integration with Alice has started.
 
 ## Development
 
