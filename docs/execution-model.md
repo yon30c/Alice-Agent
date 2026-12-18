@@ -127,7 +127,7 @@ Worker/verifier execution attempts are persisted with monotonically increasing p
 
 A worker may optionally run a bounded tool-use loop inside its task execution. Each model request remains stateless; the current task's tool results are supplied explicitly on the next request and discarded when the worker returns. The loop can invoke only registered tools, validates each argument object against its declared schema, and returns structured tool errors to the model so it can adjust. The default maximum is five tool calls per task execution.
 
-Read-only tools are callable directly. Write/destructive tools are denied unless an application-provided approval callback approves that specific tool and argument set. The model cannot approve its own request. Tool calls are not automatically retried. The current fake-tool integration validates the loop and approval boundary; durable action journaling and real external adapters must be added before enabling side-effecting production tools.
+Read-only tools are callable directly. Write/destructive tools are denied unless an application-provided approval callback approves that specific tool and argument set. The model cannot approve its own request. Tool calls are not automatically retried. The SQLite action journal persists approved calls before handler execution, then records succeeded/failed outcomes. If a process stops while an invocation is running, recovery marks it unknown because the external effect may already have happened. Unknown actions are never retried automatically and require reconciliation before any deliberate retry. Journaled arguments and outputs can contain sensitive data, so tool adapters must not accept credentials/secrets as arguments and deployments must protect the database.
 
 ## 9. Recovery semantics
 
@@ -137,7 +137,8 @@ Read-only tools are callable directly. Write/destructive tools are denied unless
 - A previous attempt's persisted artifacts may be reused only if they were fully written and validated.
 - Retries are bounded and use backoff for repeated transient failures.
 - Repeating the same failed action without changing inputs or strategy is not considered recovery.
-- Uncertain side effects must be checked before retrying non-idempotent actions.
+- Tool invocations interrupted while running are marked `unknown`; they are never replayed automatically.
+- Unknown side effects must be reconciled before any deliberate retry of a non-idempotent action.
 
 ## 10. First milestone acceptance criteria
 
