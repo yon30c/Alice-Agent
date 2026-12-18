@@ -226,10 +226,10 @@ def main():
         print(f"  {run_dir / name}")
     print(f"SQLite database: {database}")
     print(f"Shared workspace: {workspace.root}")
-    print("\\nWorkspace files:")
+    print("\nWorkspace files:")
     for path in workspace.list_files():
         print(f"  {path}")
-    print("\\nSyntax checks passed. Generated application code was NOT executed by this harness.")
+    print("\nSyntax checks passed. Generated application code was NOT executed by this harness.")
     print("GEMMA 4 E4B AUTONOMOUS INVENTORY E2E PASSED")
 
 
