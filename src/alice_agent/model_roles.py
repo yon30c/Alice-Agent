@@ -264,7 +264,11 @@ class ModelWorker:
                     "available and the task involves a project or code, inspect existing "
                     "files before creating or changing them. Reuse the existing project "
                     "structure and interfaces; do not invent parallel implementations. "
-                    "Read a file before editing it, and make focused changes. The workspace "
+                    "Read a file before editing it, and make focused changes. For any task "
+                    "that implements or changes code, the final response MUST include each "
+                    "implemented source file as a complete code-file artifact with its exact "
+                    "contents; after writing a file, read it back before returning. A prose "
+                    "claim or filename alone is not implementation evidence. The workspace "
                     "is shared by tasks but your model context is not. Return only JSON in one of "
                     "these forms: "
                     '{"type":"tool_call","name":string,"arguments":object} or '
@@ -301,9 +305,21 @@ class ModelWorker:
                 sort_keys=True, ensure_ascii=False,
             )
             if call_signature == last_tool_call:
-                raise RuntimeError(
-                    f"Worker repeated the same tool call consecutively: {name}"
-                )
+                # Report the loop to the model instead of failing the whole task.
+                # This gives it a chance to use the prior result or choose another tool.
+                tool_trace.append({
+                    "tool_name": name,
+                    "success": False,
+                    "output": None,
+                    "error_category": "RepeatedToolCall",
+                    "error_message": (
+                        "This exact tool call was already executed consecutively. "
+                        "Do not repeat it; use the previous result, choose a different "
+                        "action, or return the final answer."
+                    ),
+                })
+                tool_calls += 1
+                continue
             approved = False
             try:
                 definition = self.tool_executor.validate(call)
@@ -325,8 +341,8 @@ class ModelWorker:
                 raise RuntimeError(
                     "Tool outcome is uncertain; this task must be reconciled before retry"
                 )
-            # A successful read repeated without an intervening different call is
-            # still a no-op loop; stop it just like a repeated failed call.
+            # Remember successful and failed calls so consecutive no-op loops
+            # can be reported back to the model on the next iteration.
             last_tool_call = call_signature
             tool_trace.append({
                 "tool_name": result.tool_name,
