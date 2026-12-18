@@ -11,6 +11,14 @@ from .core import (
 )
 from .ollama import OllamaProvider
 from .providers import ModelProvider, ModelRequest, ModelResponse
+from .tools import (
+    ToolCall,
+    ToolDefinition,
+    ToolExecutor,
+    ToolPermission,
+    ToolRegistry,
+    ToolResult,
+)
 
 __all__ = [
     "Artifact",
@@ -23,5 +31,11 @@ __all__ = [
     "SQLiteStore",
     "Task",
     "TaskStatus",
+    "ToolCall",
+    "ToolDefinition",
+    "ToolExecutor",
+    "ToolPermission",
+    "ToolRegistry",
+    "ToolResult",
     "validate_task_graph",
 ]
