@@ -217,6 +217,7 @@ class ToolExecutorTests(unittest.TestCase):
             "action_id": "action-123",
             "tool_name": "read_file",
             "status": "succeeded",
+            "success": True,
             "output": {"content": "hello"},
             "error_category": None,
             "error_message": None,
