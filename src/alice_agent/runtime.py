@@ -21,6 +21,7 @@ class WorkerContext:
     child_artifacts: tuple[Artifact, ...] = ()
     previous_failures: tuple[str, ...] = ()
     conversation: tuple[object, ...] = ()
+    attempt_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,7 @@ class SequentialRunner:
                 child_results=child_results,
                 child_artifacts=child_artifacts,
                 previous_failures=previous_failures,
+                attempt_id=attempt.id,
             )
 
             try:
