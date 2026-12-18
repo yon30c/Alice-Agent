@@ -196,7 +196,13 @@ The runtime should not be tied to one model vendor. Model invocation and tool ex
 
 Tool execution is separate from model reasoning. Tools have explicit schemas, permissions, validation, and structured results. Risky or irreversible actions require policy checks and, where appropriate, user approval.
 
-## 10. Deliberately out of scope for the first implementation
+## 10. Tool boundary
+
+Tools are registered application capabilities, not arbitrary model-generated code. Each registration supplies a stable name, description, input schema, trusted handler, and permission level. The executor accepts only registered names, validates arguments before calling a handler, and returns a structured success/error result. The initial schema validator intentionally supports a small JSON Schema subset (object properties, required fields, primitive/container types, enums, and additional-properties control).
+
+Read-only tools may execute directly. Write and destructive tools require an explicit approval flag from the calling application; model output cannot grant its own approval. The executor never retries a tool call, because repeating a side effect may be unsafe. Tool handlers must return JSON-serializable output. The first fake tools exercise this boundary without external access or real side effects.
+
+## 11. Deliberately out of scope for the first implementation
 
 - multi-agent swarms or agent-to-agent negotiation;
 - autonomous self-modification or self-training;
