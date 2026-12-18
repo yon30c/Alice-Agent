@@ -55,6 +55,18 @@ class OllamaProviderTests(unittest.TestCase):
         self.assertNotIn("context", payload)
 
     @patch("alice_agent.ollama.urlopen")
+    def test_request_options_override_provider_defaults(self, urlopen):
+        urlopen.return_value = FakeHTTPResponse({"response": "ok"})
+        provider = OllamaProvider("test-model", options={"temperature": 0, "num_ctx": 8192})
+        provider.generate(ModelRequest(
+            "system", "prompt", "json", options={"repeat_penalty": 1.1}
+        ))
+        payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(payload["options"], {
+            "temperature": 0, "num_ctx": 8192, "repeat_penalty": 1.1
+        })
+
+    @patch("alice_agent.ollama.urlopen")
     def test_sends_json_schema_for_structured_output(self, urlopen):
         urlopen.return_value = FakeHTTPResponse({"response": '{"accepted": true, "reason": "ok"}'})
         schema = {
