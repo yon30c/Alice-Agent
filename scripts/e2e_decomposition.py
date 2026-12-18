@@ -22,27 +22,26 @@ class PlannerDebugProvider:
         extra = """
 ADDITIONAL DECOMPOSITION GUIDANCE:
 
-Identify the genuinely independent components of the assigned work.
+Split the objective only into genuinely independent pieces of work.
 
-Decompose when:
-- Multiple components require substantial independent analysis.
-- Each component can produce a meaningful intermediate result.
-- Separating them improves execution or makes the work manageable.
+IMPORTANT OUTPUT OWNERSHIP:
+- The parent task is the ONLY task responsible for producing the
+  final deliverable requested by the user.
+- Child tasks must produce intermediate findings, component designs,
+  or supporting artifacts only.
+- NEVER create a child whose job is to write, assemble, integrate,
+  or deliver the final requested document/report/solution.
+- After all children finish, the runner executes the parent again.
+  The parent receives the children results and artifacts and must
+  create the final deliverable itself.
 
-Do NOT create child tasks whose only purpose is:
-- Verifying or validating other tasks.
-- Integrating, combining, or assembling other children's results.
-- Repeating work already assigned to another child.
-- Producing administrative or coordination reports.
+Do not create children just to verify other children, coordinate work,
+repeat another task, or produce administrative reports.
 
-The parent task automatically runs again after all children
-complete. It receives their results and artifacts and performs
-the final integration itself.
+Use dependencies only when a child genuinely needs another child's
+output before it can execute. Keep independent children dependency-free.
 
-Use dependencies only when one child genuinely requires
-another child's result to execute.
-
-Prefer meaningful work over artificial decomposition.
+Prefer a small number of useful children over artificial decomposition.
 """
 
         modified_request = ModelRequest(
@@ -72,18 +71,18 @@ class WorkerDebugProvider:
         self.provider = provider
 
     def generate(self, request):
-        print("\\n========== WORKER REQUEST ==========", flush=True)
-        print("SYSTEM PROMPT:\\n", request.system_prompt, flush=True)
-        print("USER PROMPT:\\n", request.user_prompt, flush=True)
+        print("\n========== WORKER REQUEST ==========", flush=True)
+        print("SYSTEM PROMPT:\n", request.system_prompt, flush=True)
+        print("USER PROMPT:\n", request.user_prompt, flush=True)
         print("RESPONSE FORMAT:", request.response_format, flush=True)
         print("METADATA:", request.metadata, flush=True)
 
         response = self.provider.generate(request)
 
-        print("\\n========== WORKER RAW RESPONSE ==========", flush=True)
+        print("\n========== WORKER RAW RESPONSE ==========", flush=True)
         print(response.content, flush=True)
         print("RESPONSE METADATA:", response.metadata, flush=True)
-        print("========== END WORKER RESPONSE ==========\\n", flush=True)
+        print("========== END WORKER RESPONSE ==========\n", flush=True)
 
         return response
 
