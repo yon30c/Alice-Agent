@@ -4,6 +4,11 @@ from alice_agent.core import Objective, Task
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
 from alice_agent.providers import ModelRequest, ModelResponse
+from alice_agent.response_schemas import (
+    PLANNER_RESPONSE_SCHEMA,
+    VERIFIER_RESPONSE_SCHEMA,
+    WORKER_RESPONSE_SCHEMA,
+)
 from alice_agent.runtime import TaskOutput, WorkerContext
 
 
@@ -40,7 +45,14 @@ class ProviderTests(unittest.TestCase):
             [dict(request.metadata)["role"] for request in provider.requests],
             ["decomposer", "worker", "verifier"],
         )
-        self.assertTrue(all(request.response_format == "json" for request in provider.requests))
+        self.assertEqual(
+            [request.response_format for request in provider.requests],
+            [
+                PLANNER_RESPONSE_SCHEMA,
+                WORKER_RESPONSE_SCHEMA,
+                VERIFIER_RESPONSE_SCHEMA,
+            ],
+        )
         self.assertNotIn("prompt A", provider.requests[1].user_prompt)
 
     def test_worker_prompt_requires_complete_artifact_objects(self):
