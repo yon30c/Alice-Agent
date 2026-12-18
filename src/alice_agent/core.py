@@ -248,6 +248,82 @@ class SQLiteStore:
             self._event(db, objective.id, None, "objective_created",
                         {"task_count": len(task_list)})
 
+
+    def list_objectives(self) -> list[dict[str, object]]:
+        """Return objective summaries with status derived from their task states."""
+        with self._connect() as db:
+            objectives = db.execute(
+                """SELECT id, title, description, created_at
+                FROM objectives ORDER BY created_at DESC, rowid DESC"""
+            ).fetchall()
+            summaries = []
+            for objective in objectives:
+                rows = db.execute(
+                    "SELECT status FROM tasks WHERE objective_id = ?",
+                    (objective["id"],),
+                ).fetchall()
+                counts: dict[str, int] = {}
+                for row in rows:
+                    counts[row["status"]] = counts.get(row["status"], 0) + 1
+                if not rows:
+                    status = "empty"
+                elif counts.get("blocked"):
+                    status = "blocked"
+                elif counts.get("failed"):
+                    status = "failed"
+                elif counts.get("running") or counts.get("verifying"):
+                    status = "running"
+                elif all(row["status"] == TaskStatus.COMPLETED.value for row in rows):
+                    status = "completed"
+                elif counts.get("cancelled") == len(rows):
+                    status = "cancelled"
+                else:
+                    status = "pending"
+                summaries.append({
+                    "id": objective["id"],
+                    "title": objective["title"],
+                    "description": objective["description"],
+                    "created_at": objective["created_at"],
+                    "status": status,
+                    "task_count": len(rows),
+                    "task_statuses": counts,
+                })
+        return summaries
+
+    def get_events(
+        self, objective_id: str, task_id: str | None = None
+    ) -> list[dict[str, object]]:
+        """Return persisted lifecycle events in creation order."""
+        with self._connect() as db:
+            exists = db.execute(
+                "SELECT 1 FROM objectives WHERE id = ?", (objective_id,)
+            ).fetchone()
+            if exists is None:
+                raise KeyError(objective_id)
+            if task_id is None:
+                rows = db.execute(
+                    """SELECT id, task_id, event_type, payload, created_at
+                    FROM events WHERE objective_id = ? ORDER BY rowid""",
+                    (objective_id,),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    """SELECT id, task_id, event_type, payload, created_at
+                    FROM events WHERE objective_id = ? AND task_id = ?
+                    ORDER BY rowid""",
+                    (objective_id, task_id),
+                ).fetchall()
+        return [
+            {
+                "id": row["id"],
+                "task_id": row["task_id"],
+                "event_type": row["event_type"],
+                "payload": json.loads(row["payload"]),
+                "created_at": row["created_at"],
+            }
+            for row in rows
+        ]
+
     def get_tasks(self, objective_id: str) -> list[Task]:
         with self._connect() as db:
             rows = db.execute(
