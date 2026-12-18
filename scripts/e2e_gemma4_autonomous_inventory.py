@@ -20,6 +20,8 @@ from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
 from alice_agent.ollama import OllamaProvider
 from alice_agent.runtime import SequentialRunner
+from alice_agent.tools import ToolExecutor
+from alice_agent.workspace import Workspace, approve_workspace_write, build_workspace_registry
 
 
 class LoggingProvider:
@@ -132,7 +134,14 @@ def main():
     store = SQLiteStore(database)
     store.create_objective(objective, [root])
 
-    worker = RecordingWorker(ModelWorker(logged))
+    workspace = Workspace(run_dir / "workspace")
+    tool_executor = ToolExecutor(build_workspace_registry(workspace), journal=store)
+    worker = RecordingWorker(ModelWorker(
+        logged,
+        tool_executor,
+        max_tool_calls=20,
+        tool_approval=approve_workspace_write,
+    ))
     runner = SequentialRunner(
         store=store,
         decomposer=ModelDecomposer(logged),
@@ -216,7 +225,11 @@ def main():
     for name in required_files:
         print(f"  {run_dir / name}")
     print(f"SQLite database: {database}")
-    print("\nSyntax checks passed. Generated application code was NOT executed by this harness.")
+    print(f"Shared workspace: {workspace.root}")
+    print("\\nWorkspace files:")
+    for path in workspace.list_files():
+        print(f"  {path}")
+    print("\\nSyntax checks passed. Generated application code was NOT executed by this harness.")
     print("GEMMA 4 E4B AUTONOMOUS INVENTORY E2E PASSED")
 
 
