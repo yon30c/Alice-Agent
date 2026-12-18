@@ -184,33 +184,37 @@ class ToolExecutor:
             try:
                 output = definition.handler(dict(call.arguments))
             except Exception as exc:
-                if invocation is not None:
-                    try:
-                        self.journal.finish_tool_invocation(
-                            invocation.id, status="unknown",
-                            error_category=type(exc).__name__,
-                            error_message="Handler raised after invocation began; external effect may have occurred",
-                        )
-                    except Exception:
-                        pass
-                raise UncertainToolOutcome(
-                    "Tool handler failed after invocation began; external effect may have occurred"
-                ) from exc
+                if definition.permission != ToolPermission.READ_ONLY:
+                    if invocation is not None:
+                        try:
+                            self.journal.finish_tool_invocation(
+                                invocation.id, status="unknown",
+                                error_category=type(exc).__name__,
+                                error_message="Handler raised after invocation began; external effect may have occurred",
+                            )
+                        except Exception:
+                            pass
+                    raise UncertainToolOutcome(
+                        "Tool handler failed after invocation began; external effect may have occurred"
+                    ) from exc
+                raise
             try:
                 json.dumps(output, ensure_ascii=False, allow_nan=False)
             except (TypeError, ValueError) as exc:
-                if invocation is not None:
-                    try:
-                        self.journal.finish_tool_invocation(
-                            invocation.id, status="unknown",
-                            error_category=type(exc).__name__,
-                            error_message="Handler returned a non-serializable result; side effect may have occurred",
-                        )
-                    except Exception:
-                        pass
-                raise UncertainToolOutcome(
-                    "Tool output could not be recorded safely; external effect may have occurred"
-                ) from exc
+                if definition.permission != ToolPermission.READ_ONLY:
+                    if invocation is not None:
+                        try:
+                            self.journal.finish_tool_invocation(
+                                invocation.id, status="unknown",
+                                error_category=type(exc).__name__,
+                                error_message="Handler returned a non-serializable result; side effect may have occurred",
+                            )
+                        except Exception:
+                            pass
+                    raise UncertainToolOutcome(
+                        "Tool output could not be recorded safely; external effect may have occurred"
+                    ) from exc
+                raise
             if invocation is not None:
                 try:
                     self.journal.finish_tool_invocation(
