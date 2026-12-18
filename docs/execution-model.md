@@ -133,7 +133,7 @@ Read-only tools are callable directly. Write/destructive tools are denied unless
 
 - A process restart must not erase objective, task, artifact, or event records.
 - A task left in `running` without a live attempt is reconciled as interrupted.
-- Recovery starts a new attempt with a fresh context.
+- Recovery starts a new attempt with a fresh context only when the interrupted attempt had no tool activity; otherwise the task is blocked for reconciliation.
 - A previous attempt's persisted artifacts may be reused only if they were fully written and validated.
 - Retries are bounded and use backoff for repeated transient failures.
 - Repeating the same failed action without changing inputs or strategy is not considered recovery.
