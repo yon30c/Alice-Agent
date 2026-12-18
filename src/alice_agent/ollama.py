@@ -42,6 +42,7 @@ class OllamaProvider:
             "system": request.system_prompt,
             "prompt": request.user_prompt,
             "stream": False,
+            "think": False,
         }
         if request.response_format == "json":
             payload["format"] = "json"
