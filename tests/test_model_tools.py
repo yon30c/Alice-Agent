@@ -132,29 +132,42 @@ class ModelToolLoopTests(unittest.TestCase):
             "name": "add",
             "arguments": {"left": 1},
         })
-        provider = FakeModelProvider([response, response])
+        provider = FakeModelProvider([
+            response,
+            response,
+            json.dumps({"type": "final", "result": "Recovered.", "artifacts": []}),
+        ])
         registry, _ = build_fake_tool_registry()
         worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=5)
 
-        with self.assertRaisesRegex(RuntimeError, "repeated the same tool call"):
-            worker.execute(self.make_context())
+        output = worker.execute(self.make_context())
 
-        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(output.result, "Recovered.")
+        self.assertEqual(len(provider.requests), 3)
+        repeated = json.loads(provider.requests[2].user_prompt)["tool_results"][-1]
+        self.assertEqual(repeated["error_category"], "RepeatedToolCall")
 
-    def test_repeated_successful_tool_call_is_stopped(self):
+    def test_repeated_successful_tool_call_is_reported_to_model(self):
         response = json.dumps({
             "type": "tool_call",
             "name": "add",
             "arguments": {"left": 19, "right": 23},
         })
-        provider = FakeModelProvider([response, response])
-        registry, _ = build_fake_tool_registry()
+        provider = FakeModelProvider([
+            response,
+            response,
+            json.dumps({"type": "final", "result": "Used the previous result.", "artifacts": []}),
+        ])
+        registry, state = build_fake_tool_registry()
         worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=5)
 
-        with self.assertRaisesRegex(RuntimeError, "repeated the same tool call"):
-            worker.execute(self.make_context())
+        output = worker.execute(self.make_context())
 
-        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(output.result, "Used the previous result.")
+        self.assertEqual(state.get("last_sum"), 42)
+        self.assertEqual(len(provider.requests), 3)
+        repeated = json.loads(provider.requests[2].user_prompt)["tool_results"][-1]
+        self.assertEqual(repeated["error_category"], "RepeatedToolCall")
 
     def test_tool_call_limit_is_enforced(self):
         response = json.dumps({
