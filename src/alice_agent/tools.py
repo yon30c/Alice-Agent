@@ -25,6 +25,7 @@ class ToolDefinition:
     input_schema: Mapping[str, Any]
     handler: Callable[[dict[str, Any]], Any]
     permission: ToolPermission = ToolPermission.READ_ONLY
+    requires_journal: bool = True
 
 
 @dataclass(frozen=True)
@@ -153,6 +154,11 @@ class ToolExecutor:
                     f"Tool '{call.name}' requires explicit approval "
                     f"for permission '{definition.permission.value}'"
                 )
+            if (
+                definition.permission != ToolPermission.READ_ONLY
+                and definition.requires_journal and self.journal is None
+            ):
+                raise ToolError("This write/destructive tool requires a durable action journal")
             invocation = None
             if self.journal is not None:
                 if not all((objective_id, task_id, attempt_id)):
@@ -164,11 +170,14 @@ class ToolExecutor:
                 output = definition.handler(dict(call.arguments))
             except Exception as exc:
                 if invocation is not None:
-                    self.journal.finish_tool_invocation(
-                        invocation.id, status="unknown",
-                        error_category=type(exc).__name__,
-                        error_message="Handler raised after invocation began; external effect may have occurred",
-                    )
+                    try:
+                        self.journal.finish_tool_invocation(
+                            invocation.id, status="unknown",
+                            error_category=type(exc).__name__,
+                            error_message="Handler raised after invocation began; external effect may have occurred",
+                        )
+                    except Exception:
+                        pass
                 raise UncertainToolOutcome(
                     "Tool handler failed after invocation began; external effect may have occurred"
                 ) from exc
@@ -176,11 +185,14 @@ class ToolExecutor:
                 json.dumps(output, ensure_ascii=False, allow_nan=False)
             except (TypeError, ValueError) as exc:
                 if invocation is not None:
-                    self.journal.finish_tool_invocation(
-                        invocation.id, status="unknown",
-                        error_category=type(exc).__name__,
-                        error_message="Handler returned a non-serializable result; side effect may have occurred",
-                    )
+                    try:
+                        self.journal.finish_tool_invocation(
+                            invocation.id, status="unknown",
+                            error_category=type(exc).__name__,
+                            error_message="Handler returned a non-serializable result; side effect may have occurred",
+                        )
+                    except Exception:
+                        pass
                 raise UncertainToolOutcome(
                     "Tool output could not be recorded safely; external effect may have occurred"
                 ) from exc
