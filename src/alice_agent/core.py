@@ -55,6 +55,22 @@ class Artifact:
 
 
 @dataclass(frozen=True)
+class ToolInvocation:
+    id: str
+    objective_id: str
+    task_id: str
+    attempt_id: str
+    tool_name: str
+    arguments: str
+    status: str
+    output: str | None
+    error_category: str | None
+    error_message: str | None
+    started_at: str
+    finished_at: str | None
+
+
+@dataclass(frozen=True)
 class ExecutionAttempt:
     id: str
     task_id: str
@@ -179,6 +195,22 @@ class SQLiteStore:
                     finished_at TEXT,
                     UNIQUE(task_id, number)
                 );
+                CREATE TABLE IF NOT EXISTS tool_invocations (
+                    id TEXT PRIMARY KEY,
+                    objective_id TEXT NOT NULL REFERENCES objectives(id),
+                    task_id TEXT NOT NULL REFERENCES tasks(id),
+                    attempt_id TEXT NOT NULL REFERENCES execution_attempts(id),
+                    tool_name TEXT NOT NULL,
+                    arguments TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    output TEXT,
+                    error_category TEXT,
+                    error_message TEXT,
+                    started_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                    finished_at TEXT
+                );
+                CREATE INDEX IF NOT EXISTS tool_invocations_attempt_idx
+                    ON tool_invocations(attempt_id);
                 CREATE TABLE IF NOT EXISTS events (
                     id TEXT PRIMARY KEY,
                     objective_id TEXT NOT NULL REFERENCES objectives(id),
@@ -330,6 +362,27 @@ class SQLiteStore:
                 (objective_id, TaskStatus.RUNNING.value, TaskStatus.VERIFYING.value),
             ).fetchall()
             for row in rows:
+                interrupted_attempts = db.execute(
+                    "SELECT id FROM execution_attempts WHERE task_id = ? AND status = 'running'",
+                    (row["id"],),
+                ).fetchall()
+                for attempt_row in interrupted_attempts:
+                    invocation_rows = db.execute(
+                        "SELECT id FROM tool_invocations WHERE attempt_id = ? AND status = 'running'",
+                        (attempt_row["id"],),
+                    ).fetchall()
+                    for invocation in invocation_rows:
+                        db.execute(
+                            """UPDATE tool_invocations SET status = 'unknown',
+                                error_category = 'interrupted',
+                                error_message = 'Process stopped; external effect may have occurred',
+                                finished_at = CURRENT_TIMESTAMP WHERE id = ?""",
+                            (invocation["id"],),
+                        )
+                        self._event(
+                            db, objective_id, row["id"], "tool_invocation_unknown",
+                            {"invocation_id": invocation["id"], "reason": "interrupted"},
+                        )
                 db.execute(
                     """UPDATE execution_attempts
                     SET status = 'failed', error_category = 'interrupted',
@@ -524,6 +577,90 @@ class SQLiteStore:
             )
             for row in rows
         ]
+
+    def start_tool_invocation(
+        self, objective_id: str, task_id: str, attempt_id: str,
+        tool_name: str, arguments: dict[str, object],
+    ) -> ToolInvocation:
+        """Journal an approved tool action before its handler can run."""
+        encoded_arguments = json.dumps(arguments, ensure_ascii=False, allow_nan=False)
+        with self._connect() as db:
+            row = db.execute(
+                """SELECT t.objective_id, t.status, a.status AS attempt_status,
+                          a.task_id AS attempt_task
+                FROM tasks t JOIN execution_attempts a ON a.task_id = t.id
+                WHERE t.id = ? AND a.id = ?""",
+                (task_id, attempt_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError(attempt_id)
+            if row["objective_id"] != objective_id or row["attempt_task"] != task_id:
+                raise ValueError("Tool invocation context does not match its task")
+            if row["status"] != TaskStatus.RUNNING.value or row["attempt_status"] != "running":
+                raise ValueError("Tool invocation requires a running task attempt")
+            invocation_id = str(uuid4())
+            db.execute(
+                """INSERT INTO tool_invocations
+                (id, objective_id, task_id, attempt_id, tool_name, arguments, status)
+                VALUES (?, ?, ?, ?, ?, ?, 'running')""",
+                (invocation_id, objective_id, task_id, attempt_id, tool_name, encoded_arguments),
+            )
+            self._event(
+                db, objective_id, task_id, "tool_invocation_started",
+                {"invocation_id": invocation_id, "attempt_id": attempt_id,
+                 "tool_name": tool_name},
+            )
+            row = db.execute(
+                "SELECT * FROM tool_invocations WHERE id = ?", (invocation_id,)
+            ).fetchone()
+        return self._tool_invocation_from_row(row)
+
+    def finish_tool_invocation(
+        self, invocation_id: str, *, status: str, output: object = None,
+        error_category: str | None = None, error_message: str | None = None,
+    ) -> None:
+        if status not in {"succeeded", "failed", "unknown"}:
+            raise ValueError("Invalid tool invocation status")
+        encoded_output = None if output is None else json.dumps(
+            output, ensure_ascii=False, allow_nan=False
+        )
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM tool_invocations WHERE id = ?", (invocation_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(invocation_id)
+            if row["status"] != "running":
+                raise ValueError("Tool invocation is already finished")
+            db.execute(
+                """UPDATE tool_invocations SET status = ?, output = ?,
+                    error_category = ?, error_message = ?, finished_at = CURRENT_TIMESTAMP
+                WHERE id = ?""",
+                (status, encoded_output, error_category, error_message, invocation_id),
+            )
+            self._event(
+                db, row["objective_id"], row["task_id"], "tool_invocation_finished",
+                {"invocation_id": invocation_id, "status": status,
+                 "tool_name": row["tool_name"], "error_category": error_category},
+            )
+
+    def get_tool_invocations(self, task_id: str) -> list[ToolInvocation]:
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT * FROM tool_invocations WHERE task_id = ? ORDER BY started_at, rowid",
+                (task_id,),
+            ).fetchall()
+        return [self._tool_invocation_from_row(row) for row in rows]
+
+    @staticmethod
+    def _tool_invocation_from_row(row: sqlite3.Row) -> ToolInvocation:
+        return ToolInvocation(
+            id=row["id"], objective_id=row["objective_id"], task_id=row["task_id"],
+            attempt_id=row["attempt_id"], tool_name=row["tool_name"],
+            arguments=row["arguments"], status=row["status"], output=row["output"],
+            error_category=row["error_category"], error_message=row["error_message"],
+            started_at=row["started_at"], finished_at=row["finished_at"],
+        )
 
     def record_task_event(
         self, task_id: str, event_type: str, payload: dict[str, object]
