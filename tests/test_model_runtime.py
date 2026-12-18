@@ -9,6 +9,27 @@ from alice_agent.runtime import SequentialRunner
 
 
 class ModelRuntimeIntegrationTests(unittest.TestCase):
+    def test_decomposer_maps_model_dependency_keys_to_task_ids(self):
+        objective = Objective("Build a guide", "Produce an integrated guide.")
+        parent = Task(objective.id, "Build guide", "Build the complete guide", ("Guide exists",))
+        provider = FakeModelProvider([
+            '{"should_decompose": true, "tasks": ['
+            '{"key": "research", "title": "Research", "description": "Gather evidence", '
+            '"acceptance_criteria": ["Evidence gathered"], "dependencies": []},'
+            '{"key": "write", "title": "Write", "description": "Use research", '
+            '"acceptance_criteria": ["Draft written"], "dependencies": ["research"]}'
+            ']}'
+        ])
+
+        children = ModelDecomposer(provider).decompose(parent)
+
+        self.assertIsNotNone(children)
+        research, write = children
+        self.assertEqual(write.dependencies, (research.id,))
+        self.assertEqual(research.dependencies, ())
+        self.assertEqual(research.parent_id, parent.id)
+        self.assertEqual(write.parent_id, parent.id)
+
     def test_runner_completes_task_through_independent_model_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteStore(Path(directory) / "agent.db")
