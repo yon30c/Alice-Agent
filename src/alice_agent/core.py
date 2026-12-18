@@ -653,6 +653,89 @@ class SQLiteStore:
                  "tool_name": row["tool_name"], "error_category": error_category},
             )
 
+    def reconcile_tool_invocation(
+        self, invocation_id: str, *, outcome: str, note: str,
+        output: object = None,
+    ) -> None:
+        """Resolve an unknown action using an externally verified outcome."""
+        if outcome not in {"succeeded", "failed"}:
+            raise ValueError("Reconciliation outcome must be succeeded or failed")
+        if not isinstance(note, str) or not note.strip():
+            raise ValueError("A reconciliation note is required")
+        if outcome == "failed" and output is not None:
+            raise ValueError("A failed action cannot have a success output")
+        encoded_output = None if output is None else json.dumps(
+            output, ensure_ascii=False, allow_nan=False
+        )
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT * FROM tool_invocations WHERE id = ?", (invocation_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(invocation_id)
+            if row["status"] != "unknown":
+                raise ValueError("Only unknown tool invocations can be reconciled")
+            db.execute(
+                """UPDATE tool_invocations SET status = ?, output = ?,
+                    error_category = NULL, error_message = ?, finished_at = CURRENT_TIMESTAMP
+                WHERE id = ?""",
+                (outcome, encoded_output, note.strip()[:1000], invocation_id),
+            )
+            self._event(
+                db, row["objective_id"], row["task_id"], "tool_invocation_reconciled",
+                {"invocation_id": invocation_id, "outcome": outcome,
+                 "note": note.strip()[:500]},
+            )
+
+    def resume_blocked_task(self, task_id: str) -> None:
+        """Explicitly return a reconciled blocked task to pending."""
+        with self._connect() as db:
+            row = db.execute(
+                "SELECT objective_id, status FROM tasks WHERE id = ?", (task_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(task_id)
+            if row["status"] != TaskStatus.BLOCKED.value:
+                raise ValueError("Only blocked tasks can be resumed")
+            invocations = db.execute(
+                "SELECT status FROM tool_invocations WHERE task_id = ?", (task_id,)
+            ).fetchall()
+            if not invocations:
+                raise ValueError("Blocked task has no journaled tool activity to reconcile")
+            if any(item["status"] in {"unknown", "running"} for item in invocations):
+                raise ValueError("All tool invocations must be reconciled before resuming")
+            db.execute(
+                "UPDATE tasks SET status = ? WHERE id = ?",
+                (TaskStatus.PENDING.value, task_id),
+            )
+            self._event(
+                db, row["objective_id"], task_id, "blocked_task_resumed",
+                {"status": TaskStatus.PENDING.value,
+                 "reconciled_invocation_count": len(invocations)},
+            )
+
+    def find_reusable_tool_invocation(
+        self, task_id: str, tool_name: str, arguments: dict[str, object]
+    ) -> ToolInvocation | None:
+        """Find a confirmed successful identical write to prevent replay."""
+        encoded_arguments = json.dumps(
+            arguments, ensure_ascii=False, allow_nan=False, sort_keys=True
+        )
+        with self._connect() as db:
+            rows = db.execute(
+                """SELECT * FROM tool_invocations
+                WHERE task_id = ? AND tool_name = ? AND status = 'succeeded'
+                ORDER BY rowid DESC""",
+                (task_id, tool_name),
+            ).fetchall()
+        for row in rows:
+            if json.dumps(
+                json.loads(row["arguments"]), ensure_ascii=False,
+                allow_nan=False, sort_keys=True
+            ) == encoded_arguments:
+                return self._tool_invocation_from_row(row)
+        return None
+
     def get_tool_invocations_for_attempt(
         self, attempt_id: str
     ) -> list[ToolInvocation]:
