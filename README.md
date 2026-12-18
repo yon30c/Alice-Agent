@@ -57,7 +57,7 @@ The first runtime foundation is in place:
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
-The model roles use PydanticAI with Ollama's OpenAI-compatible `/v1` endpoint. Each planner, worker, and verifier invocation creates a fresh Agent; the Ollama model configuration forwards timeout, context length, generation options, output-token budget, and keep-alive. Worker tools are built from the existing registry schemas and delegate execution to the guarded ToolExecutor, preserving approval and durable-journal rules. The older stateless provider path remains available for deterministic unit-test fakes.
+The model roles use PydanticAI Agents over Ollama's native `/api/chat` endpoint through PydanticAI's `FunctionModel` adapter. Each planner, worker, and verifier invocation creates a fresh Agent; native timeout, context length, generation options, output-token budget, thinking, and keep-alive settings remain available. Worker tools are built from the existing registry schemas and delegate execution to the guarded ToolExecutor, preserving approval and durable-journal rules. The older stateless provider path remains available for deterministic unit-test fakes.
 
 ## Development
 

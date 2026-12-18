@@ -2,8 +2,11 @@ import json
 import unittest
 from unittest.mock import patch
 
+from pydantic import BaseModel
+from pydantic_ai import Agent
+
 from alice_agent.ollama import OllamaProvider
-from alice_agent.providers import ModelRequest
+from alice_agent.providers import ModelRequest, ModelResponse, ModelToolCall
 
 
 class FakeHTTPResponse:
@@ -150,6 +153,46 @@ class OllamaProviderTests(unittest.TestCase):
         urlopen.return_value = FakeHTTPResponse({"done": True})
         with self.assertRaises(RuntimeError):
             OllamaProvider("model").generate(ModelRequest("system", "prompt"))
+
+
+class PydanticAINativeAdapterTests(unittest.TestCase):
+    def test_agent_tool_loop_uses_native_chat_messages_and_structured_output(self):
+        provider = OllamaProvider("test-model")
+        responses = [
+            ModelResponse("", tool_calls=(
+                ModelToolCall("echo", {"value": "native"}, "call-1"),
+            )),
+            ModelResponse('{"answer": "done"}'),
+        ]
+        requests = []
+
+        def fake_generate(request):
+            requests.append(request)
+            return responses.pop(0)
+
+        provider.generate = fake_generate
+
+        class Answer(BaseModel):
+            answer: str
+
+        agent = Agent(provider.agent_model, output_type=Answer)
+        calls = []
+
+        def echo(value: str) -> str:
+            calls.append(value)
+            return value
+
+        agent.tool_plain(echo)
+        result = agent.run_sync("Call echo with the value native, then answer.")
+
+        self.assertEqual(result.output.answer, "done")
+        self.assertEqual(calls, ["native"])
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0].response_format["type"], "object")
+        self.assertEqual(requests[0].tools[0]["function"]["name"], "echo")
+        self.assertEqual(requests[1].messages[-1]["role"], "tool")
+        self.assertEqual(requests[1].messages[-1]["tool_name"], "echo")
+
 
 
 if __name__ == "__main__":

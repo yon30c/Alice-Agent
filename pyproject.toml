@@ -9,7 +9,7 @@ description = "A persistent task-graph engine with disposable model contexts."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "pydantic-ai-slim[openai]==2.77.0",
+    "pydantic-ai-slim==2.77.0",
 ]
 
 [project.scripts]
