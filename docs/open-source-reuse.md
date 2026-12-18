@@ -105,6 +105,50 @@ Keep Alice-Agent's existing task graph, fresh-context worker, verifier, tool app
 
 No substantial OpenHands source code is copied by this review. If code is copied later, preserve the OpenHands MIT notice and record exact source paths and commit.
 
+
+## Hermes Agent: focused source review
+
+Reviewed upstream repository `NousResearch/hermes-agent` at commit `a371f1070e0bd5481252f9f41a273214b942b038` (2026-12-18 UTC; current upstream `main` at review time). The repository's LICENSE contains the MIT license, copyright Nous Research (2025), plus an explicit notice that forks must not reuse Nous Research's Google OAuth client credentials. The MIT license applies to source code; it does not grant rights to reuse those registered OAuth credentials.
+
+Inspected these implementation areas:
+
+- `agent/tool_executor.py` and `agent/tool_dispatch_helpers.py`
+- `agent/retry_utils.py` and `agent/error_classifier.py`
+- `agent/context_compressor_prune.py` and `agent/context_compressor_summary.py`
+- `agent/skill_utils.py` and `agent/skill_preprocessing.py`
+- `pyproject.toml` and `LICENSE`
+
+### What is worth reusing
+
+1. **Context pruning preserves action meaning, not just token count.** The pruning implementation distinguishes the active turn from old history, avoids pruning the current in-progress turn, and treats unread tool output specially. For large unread outputs it keeps a head/tail excerpt and explicitly tells the model to retrieve the remainder rather than rerun the tool. Tool-specific stubs preserve useful outcome details (for example terminal exit status and a failure's last output line). This is a valuable pattern for Alice Agent's future long-running research/execution workers: compress old observations without erasing evidence needed to decide what has already happened.
+2. **Retry-After parsing is a useful small utility.** `agent/retry_utils.py` handles numeric and HTTP-date Retry-After values, provider quota reset text, and jittered delays. Alice Agent should eventually honor standard Retry-After headers and use bounded jitter for transient provider/tool failures. The provider-specific quota grammar table is much broader than our current needs; adapt only the generic parser/backoff behavior if a real HTTP provider requires it.
+3. **Error classification drives recovery policy.** `agent/error_classifier.py` maps failures to a structured reason plus explicit hints (retry, compress, rotate credential, fallback). The important idea is to classify once and let the runtime choose a bounded recovery action, rather than repeatedly matching error strings in different layers. Alice Agent already has attempt persistence and error categories; a small typed classification layer may be useful when multiple real providers/tools arrive.
+4. **Skills use progressive disclosure.** `skill_utils.py` supports metadata/frontmatter, platform and environment relevance checks, excludes support directories from discovery, and keeps references/templates/assets/scripts available for explicit loading. This is a good pattern if Alice Agent later gains reusable capability packages: list concise metadata first, load detailed instructions or supporting files only when a task selects that capability.
+5. **The source demonstrates operational hardening learned from failures.** The implementation contains explicit handling for stale compression attempts, cancellation rollback, unread tool results, bounded waits and provider-specific recovery. These are useful engineering lessons, but many are tightly coupled to Hermes' large runtime and should not be copied as isolated snippets without their surrounding invariants.
+
+### What should not be copied as-is
+
+- **The tool executor is deeply coupled to Hermes.** `tool_executor.py` imports its display layer, session persistence, context compressor, plugin hooks, terminal backends, approval system, result budgets, observability and other application services. It is not a reusable standalone dispatcher. Its parallel batch machinery is also much broader than Alice Agent's current sequential runtime.
+- **Do not import Hermes' tool execution path around our safety boundary.** Alice Agent's ToolExecutor and durable action journal must remain authoritative. Any future third-party tool must be wrapped so write/destructive calls require explicit approval, a persisted invocation before execution, and reconciliation after an uncertain outcome. A library's own approval prompt or retry behavior is not a substitute.
+- **Skills can execute shell commands during preprocessing.** `skill_preprocessing.py` expands inline `!\x60command\x60` snippets by invoking Bash with a timeout and output cap. It includes a host-feature refusal check and a provenance-sensitive restriction for community-installed skills, but this is still executable content. We must not adopt automatic shell expansion for arbitrary downloaded/user-provided skill text. If skill packages are introduced, treat their content as untrusted data; executable scripts should require explicit capability policy and run inside an isolated workspace.
+- **The skill system is part of a much larger product.** Skill discovery/configuration depends on Hermes paths, profile state, hub lock files, app/tool registration and environment detection. Reuse the metadata/progressive-disclosure concept, not the complete subsystem.
+- **Context compression is not a drop-in memory/task store.** The pruning and summary code assumes Hermes chat-message shapes, tool names, provider cache behavior, telemetry and session persistence. Alice Agent's durable source of truth remains its task graph, artifacts, events and action journal. A summary must never replace a completed task result or action receipt.
+- **The dependency manifest is intentionally large and platform-aware.** The project supports Python >=3.11,<3.15, but its main install has a broad application dependency set and many optional/runtime-specific components. Do not add Hermes Agent as a dependency; it would bring an entire agent application and duplicate our runtime.
+
+### Integration decision
+
+Do **not** add Hermes Agent as a dependency and do **not** vendor its tool executor, context compressor or skill subsystem.
+
+Carry forward these targeted design decisions:
+
+1. When real HTTP providers are added, honor Retry-After and use capped jittered backoff for transient failures; persist attempt classification and never retry side effects automatically.
+2. Keep tool-result pruning deterministic where possible. Preserve the active task/attempt's evidence, retain concise outcome stubs, and provide a stable artifact/source reference for retrieving full output. Never prune away the only record that a side effect occurred.
+3. Introduce skill-like capability packages only when there is a concrete need. Start with metadata and progressive loading of instruction/reference files; do not auto-run inline shell snippets from skill text.
+4. Keep failure classification structured and small. Map categories to explicit allowed recovery actions owned by SequentialRunner/SQLiteStore.
+5. Retain sequential tool execution in the first version. Consider parallel read-only calls only after tool independence, resource limits and result persistence are explicit.
+
+No Hermes source code is copied and no dependency is added by this review. If substantial source is copied later, preserve the Nous Research MIT copyright/license notice and record the exact upstream path and commit. Never reuse Nous Research's registered Google OAuth client credentials.
+
 ## Architectural fit
 
 Alice Agent's task graph, durable state, fresh-context-per-subtask rule, bounded retries, verification and side-effect journal remain the orchestration authority.
