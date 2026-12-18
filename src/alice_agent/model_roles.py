@@ -255,11 +255,12 @@ class ModelWorker:
         tool_trace: list[dict[str, Any]] = []
         tool_calls = 0
         last_tool_call: str | None = None
+        repeated_call_count = 0
 
         while True:
             request = ModelRequest(
                 system_prompt=(
-                    "Execute the assigned task. You may request one registered tool "
+                    "Execute the assigned task. Previous attempt failures are included in task_context.previous_failures; correct them and do not repeat a failed strategy. You may request one registered tool "
                     "at a time, or return a final answer. If workspace file tools are "
                     "available and the task involves a project or code, inspect existing "
                     "files before creating or changing them. Reuse the existing project "
@@ -305,8 +306,13 @@ class ModelWorker:
                 sort_keys=True, ensure_ascii=False,
             )
             if call_signature == last_tool_call:
-                # Report the loop to the model instead of failing the whole task.
-                # This gives it a chance to use the prior result or choose another tool.
+                # OpenHands-inspired stuck detection: allow one corrective response,
+                # then stop the attempt if the model repeats the same action again.
+                if repeated_call_count >= 1:
+                    raise RuntimeError(
+                        f"Agent stuck: repeated tool call '{name}' with identical "
+                        "arguments after corrective feedback"
+                    )
                 tool_trace.append({
                     "tool_name": name,
                     "success": False,
@@ -314,12 +320,14 @@ class ModelWorker:
                     "error_category": "RepeatedToolCall",
                     "error_message": (
                         "This exact tool call was already executed consecutively. "
-                        "Do not repeat it; use the previous result, choose a different "
-                        "action, or return the final answer."
+                        "This is the only warning: do not repeat it. Use the previous "
+                        "result, choose a different action, or return the final answer."
                     ),
                 })
+                repeated_call_count += 1
                 tool_calls += 1
                 continue
+            repeated_call_count = 0
             approved = False
             try:
                 definition = self.tool_executor.validate(call)
