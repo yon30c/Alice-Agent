@@ -402,7 +402,6 @@ class ModelWorker:
                     "role": "tool",
                     "tool_name": name,
                     "content": json.dumps(result_data, ensure_ascii=False),
-                    **({"tool_call_id": call_id} if call_id else {}),
                 })
                 tool_calls += 1
 
