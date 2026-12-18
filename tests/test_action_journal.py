@@ -5,6 +5,9 @@ from pathlib import Path
 
 from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.fake_tools import build_fake_tool_registry
+from alice_agent.fake_provider import FakeModelProvider
+from alice_agent.model_roles import ModelWorker
+from alice_agent.runtime import WorkerContext
 from alice_agent.tools import ToolCall, ToolExecutor
 
 
@@ -51,6 +54,33 @@ class ActionJournalTests(unittest.TestCase):
         self.assertIn("may have occurred", recovered[0].error_message)
         self.assertEqual(self.state, {})
         self.assertEqual(len(self.store.get_tool_invocations(self.task.id)), 1)
+
+    def test_model_worker_uses_attempt_context_for_durable_journal(self):
+        provider = FakeModelProvider([
+            json.dumps({
+                "type": "tool_call", "name": "remember",
+                "arguments": {"key": "answer", "value": "42"},
+            }),
+            json.dumps({
+                "type": "final", "result": "Stored.", "artifacts": [],
+            }),
+        ])
+        worker = ModelWorker(
+            provider, ToolExecutor(self.registry, journal=self.store),
+            tool_approval=lambda _definition, _arguments: True,
+        )
+        context = WorkerContext(
+            objective_id=self.objective.id, task=self.task,
+            input_results=(), input_artifacts=(), attempt_id=self.attempt.id,
+        )
+
+        output = worker.execute(context)
+
+        self.assertEqual(output.result, "Stored.")
+        invocation = self.store.get_tool_invocations(self.task.id)[0]
+        self.assertEqual(invocation.attempt_id, self.attempt.id)
+        self.assertEqual(invocation.status, "succeeded")
+        self.assertEqual(self.state, {"answer": "42"})
 
 
 if __name__ == "__main__":
