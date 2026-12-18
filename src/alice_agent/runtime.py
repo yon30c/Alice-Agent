@@ -177,9 +177,18 @@ class SequentialRunner:
                 error_message = str(exc).strip() or type(exc).__name__
                 output = None
 
-            attempts_remaining = len(attempts) + 1 < self.max_attempts
+            # Once a tool has been invoked, a failed/unverified attempt may
+            # have changed the outside world. Never replay it automatically.
+            has_tool_activity = bool(
+                self.store.get_tool_invocations_for_attempt(attempt.id)
+            )
+            attempts_remaining = (
+                len(attempts) + 1 < self.max_attempts and not has_tool_activity
+            )
             next_status = (
-                TaskStatus.PENDING if attempts_remaining else TaskStatus.FAILED
+                TaskStatus.PENDING if attempts_remaining
+                else TaskStatus.BLOCKED if has_tool_activity
+                else TaskStatus.FAILED
             )
             self.store.finish_attempt(
                 attempt.id,
