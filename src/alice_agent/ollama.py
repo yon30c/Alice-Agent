@@ -40,6 +40,7 @@ class OllamaProvider:
             from pydantic_ai.messages import (
                 ModelRequest as AgentModelRequest,
                 ModelResponse as AgentModelResponse,
+                InstructionPart,
                 RetryFeedbackPart,
                 RetryPromptPart,
                 SystemPromptPart,
@@ -56,7 +57,7 @@ class OllamaProvider:
                 for message in messages:
                     if isinstance(message, AgentModelRequest):
                         for part in message.parts:
-                            if isinstance(part, SystemPromptPart):
+                            if isinstance(part, (SystemPromptPart, InstructionPart)):
                                 native_messages.append({"role": "system", "content": part.content})
                             elif isinstance(part, UserPromptPart):
                                 prompt = part.content
@@ -98,6 +99,13 @@ class OllamaProvider:
                         if calls:
                             assistant["tool_calls"] = calls
                         native_messages.append(assistant)
+
+                if info.instructions and not any(
+                    info.instructions in str(message.get("content", ""))
+                    for message in native_messages
+                    if message.get("role") == "system"
+                ):
+                    native_messages.insert(0, {"role": "system", "content": info.instructions})
 
                 params = info.model_request_parameters
                 native_tools = []
