@@ -126,6 +126,21 @@ class ModelToolLoopTests(unittest.TestCase):
         self.assertIn("must have type 'string'",
                       second_input["tool_results"][0]["error_message"])
 
+    def test_repeated_identical_tool_call_is_stopped(self):
+        response = json.dumps({
+            "type": "tool_call",
+            "name": "add",
+            "arguments": {"left": 1, "right": 2},
+        })
+        provider = FakeModelProvider([response, response])
+        registry, _ = build_fake_tool_registry()
+        worker = ModelWorker(provider, ToolExecutor(registry), max_tool_calls=5)
+
+        with self.assertRaisesRegex(RuntimeError, "repeated the same tool call"):
+            worker.execute(self.make_context())
+
+        self.assertEqual(len(provider.requests), 2)
+
     def test_tool_call_limit_is_enforced(self):
         response = json.dumps({
             "type": "tool_call",
