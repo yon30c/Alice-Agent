@@ -7,6 +7,7 @@ Usage:
 During resume, press Ctrl+C while a WORKER GENERATION is in progress.
 The running attempt remains durable and is recovered as interrupted next time.
 """
+import json
 from pathlib import Path
 import sys
 
@@ -17,6 +18,7 @@ from alice_agent.runtime import SequentialRunner
 
 DATABASE = Path("alice-agent-mimo-recovery.sqlite3")
 OBJECTIVE_TITLE = "E2E recovery with real MiMo"
+INVALID_RESPONSE = Path("alice-agent-worker-invalid-response.txt")
 
 
 class LoggingProvider:
@@ -34,6 +36,16 @@ class LoggingProvider:
             )
         response = self.provider.generate(request)
         if self.role == "worker":
+            try:
+                json.loads(response.content)
+            except json.JSONDecodeError as exc:
+                INVALID_RESPONSE.write_text(response.content, encoding="utf-8")
+                print(
+                    "WORKER RETURNED INVALID JSON"
+                    f"\nParse error: {exc}"
+                    f"\nRaw response saved to: {INVALID_RESPONSE}",
+                    flush=True,
+                )
             print(
                 "========== WORKER GENERATION FINISHED =========="
                 f"\nResponse characters: {len(response.content)}\n",
