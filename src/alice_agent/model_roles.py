@@ -39,13 +39,20 @@ class ModelDecomposer:
                 "must not be decomposed. Choose exactly one valid response state: "
                 "if should_decompose is false, tasks MUST be an empty array []; "
                 "if should_decompose is true, tasks MUST contain one or more "
-                "necessary, independent child tasks. Never include child tasks when "
+                "necessary child tasks. Never include child tasks when "
                 "should_decompose is false, and never return an empty tasks array "
                 "when should_decompose is true. Do not create artificial subtasks "
-                "merely to restate or divide a straightforward task. "
+                "merely to restate or divide a straightforward task. The parent "
+                "task will automatically run again after all its children complete, "
+                "receiving their results and artifacts; it is responsible for final "
+                "integration. Do NOT create a child task just to integrate or combine "
+                "the other children. For genuine ordering requirements between child "
+                "tasks, express dependencies using the other children\u2019s keys. "
+                "Independent tasks must have empty dependency arrays. "
                 "Return only JSON matching this structure: "
-                '{"should_decompose": boolean, "tasks": [{"title": string, '
-                '"description": string, "acceptance_criteria": [string]}]}. '
+                '{"should_decompose": boolean, "tasks": [{"key": string, '
+                '"title": string, "description": string, '
+                '"acceptance_criteria": [string], "dependencies": [string]}]}. '
                 "Correct any previous planning errors: " + json.dumps(previous_failures)
             ),
             user_prompt=json.dumps({
@@ -69,28 +76,77 @@ class ModelDecomposer:
         if not children:
             raise ValueError("Decomposer must provide at least one child task")
 
-        result = []
+        parsed = []
+        keys: set[str] = set()
         for child in children:
             if not isinstance(child, dict):
                 raise ValueError("Each child task must be a JSON object")
+            key = child.get("key")
             title = child.get("title")
             description = child.get("description")
             criteria = child.get("acceptance_criteria")
+            dependencies = child.get("dependencies")
             if (
-                not isinstance(title, str) or not title.strip()
+                not isinstance(key, str) or not key.strip()
+                or key.strip() in keys
+                or not isinstance(title, str) or not title.strip()
                 or not isinstance(description, str)
                 or not isinstance(criteria, list) or not criteria
                 or not all(isinstance(item, str) and item.strip() for item in criteria)
+                or not isinstance(dependencies, list)
+                or not all(isinstance(item, str) and item.strip() for item in dependencies)
             ):
                 raise ValueError("Child task is missing valid required fields")
-            result.append(Task(
+            keys.add(key.strip())
+            parsed.append((key.strip(), child, tuple(item.strip() for item in dependencies)))
+
+        key_set = {key for key, _, _ in parsed}
+        dependency_map = {key: dependencies for key, _, dependencies in parsed}
+        for key, dependencies in dependency_map.items():
+            if len(set(dependencies)) != len(dependencies):
+                raise ValueError(f"Child task {key} has duplicate dependencies")
+            unknown = set(dependencies) - key_set
+            if unknown:
+                raise ValueError(f"Child task {key} has unknown dependencies: {sorted(unknown)}")
+            if key in dependencies:
+                raise ValueError(f"Child task {key} cannot depend on itself")
+
+        visiting: set[str] = set()
+        visited: set[str] = set()
+
+        def visit(key: str) -> None:
+            if key in visiting:
+                raise ValueError("Child task dependencies contain a cycle")
+            if key in visited:
+                return
+            visiting.add(key)
+            for dependency in dependency_map[key]:
+                visit(dependency)
+            visiting.remove(key)
+            visited.add(key)
+
+        for key in key_set:
+            visit(key)
+
+        task_ids = {key: Task(
+            objective_id=task.objective_id,
+            parent_id=task.id,
+            title=child["title"].strip(),
+            description=child["description"].strip(),
+            acceptance_criteria=tuple(item.strip() for item in child["acceptance_criteria"]),
+        ).id for key, child, _ in parsed}
+        return tuple(
+            Task(
+                id=task_ids[key],
                 objective_id=task.objective_id,
                 parent_id=task.id,
-                title=title.strip(),
-                description=description.strip(),
-                acceptance_criteria=tuple(item.strip() for item in criteria),
-            ))
-        return tuple(result)
+                title=child["title"].strip(),
+                description=child["description"].strip(),
+                acceptance_criteria=tuple(item.strip() for item in child["acceptance_criteria"]),
+                dependencies=tuple(task_ids[item] for item in dependencies),
+            )
+            for key, child, dependencies in parsed
+        )
 
 
 class ModelWorker:
