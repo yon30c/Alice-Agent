@@ -62,5 +62,6 @@ def build_fake_tool_registry() -> tuple[ToolRegistry, dict[str, Any]]:
         },
         handler=remember,
         permission=ToolPermission.WRITE,
+        requires_journal=False,
     ))
     return registry, state
