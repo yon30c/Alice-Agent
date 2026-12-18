@@ -183,18 +183,23 @@ def main() -> None:
         attempt for attempt in attempts
         if attempt.error_category == "interrupted"
     ]
+    children = [task for task in tasks if task.parent_id is not None]
+    child_attempts = [store.get_attempts(task.id) for task in children]
     completed_children = [
-        task for task in tasks
-        if task.parent_id is not None
-        and statuses[task.id] == TaskStatus.COMPLETED
+        task for task in children
+        if statuses[task.id] == TaskStatus.COMPLETED
     ]
     if (
         len(completed_children) != 3
         or statuses[tasks[0].id] != TaskStatus.COMPLETED
-        or not interrupted
+        or len(interrupted) != 1
+        or [len(items) for items in child_attempts] != [1, 1, 2]
         or not all(status == TaskStatus.COMPLETED for status in statuses.values())
     ):
-        raise SystemExit("RECOVERY TEST FAILED: expected durable recovery invariants were not met.")
+        raise SystemExit(
+            "RECOVERY TEST FAILED: completed children must not rerun, "
+            "and only the interrupted child must receive a second attempt."
+        )
 
     print("\nRECOVERY TEST PASSED")
     print("- Previously completed subtasks were retained.")
