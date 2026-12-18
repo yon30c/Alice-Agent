@@ -58,9 +58,13 @@ def _validate_schema_definition(schema: Mapping[str, Any]) -> None:
     if not all(isinstance(key, str) and key in properties for key in required):
         raise ValueError("Tool schema required entries must name declared properties")
     supported = {"string", "integer", "number", "boolean", "object", "array", "null"}
+    if "additionalProperties" in schema and not isinstance(schema["additionalProperties"], bool):
+        raise ValueError("Tool schema additionalProperties must be boolean")
     for name, definition in properties.items():
         if not isinstance(definition, dict) or definition.get("type") not in supported:
             raise ValueError(f"Unsupported schema for property: {name}")
+        if "enum" in definition and not isinstance(definition["enum"], list):
+            raise ValueError(f"Tool schema enum must be a list for property: {name}")
 
 
 def _validate_value(value: Any, expected: str) -> bool:
@@ -88,10 +92,14 @@ class ToolRegistry:
         self._tools: dict[str, ToolDefinition] = {}
 
     def register(self, definition: ToolDefinition) -> None:
-        if not definition.name or not definition.name.replace("_", "").isalnum():
+        if not isinstance(definition.name, str) or not definition.name or not definition.name.replace("_", "").isalnum():
             raise ValueError("Tool name must contain only letters, digits, and underscores")
-        if not definition.description.strip():
+        if not isinstance(definition.description, str) or not definition.description.strip():
             raise ValueError("Tool description cannot be empty")
+        if not isinstance(definition.permission, ToolPermission):
+            raise ValueError("Tool permission must be a ToolPermission value")
+        if not isinstance(definition.input_schema, Mapping):
+            raise ValueError("Tool input schema must be a mapping")
         if definition.name in self._tools:
             raise ValueError(f"Tool already registered: {definition.name}")
         if not callable(definition.handler):
