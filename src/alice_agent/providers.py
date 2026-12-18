@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Mapping, Protocol
 
 
 @dataclass(frozen=True)
 class ModelRequest:
     system_prompt: str
     user_prompt: str
-    response_format: str = "text"
+    response_format: str | Mapping[str, object] = "text"
     metadata: tuple[tuple[str, str], ...] = ()
 
 
