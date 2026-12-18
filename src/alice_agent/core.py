@@ -730,7 +730,7 @@ class SQLiteStore:
             )
 
     def reconcile_tool_invocation(
-        self, invocation_id: str, *, outcome: str, note: str,
+        self, invocation_id: str, *, outcome: str, note: str | None = None,
         output: object = None,
     ) -> None:
         """Resolve an unknown action using an externally verified outcome."""
