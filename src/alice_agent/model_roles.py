@@ -561,12 +561,25 @@ class ModelWorker:
                 raise ValueError("Worker artifacts must be JSON objects")
             name, content = item.get("name") or item.get("path"), item.get("content")
             media_type = item.get("media_type", "text/plain")
-            if (
-                not isinstance(name, str) or not name.strip()
-                or not isinstance(content, str)
-                or not isinstance(media_type, str)
-            ):
-                raise ValueError("Worker artifact has invalid fields")
+            invalid_fields = []
+            if not isinstance(name, str) or not name.strip():
+                invalid_fields.append(
+                    f"name/path={type(name).__name__}"
+                    + (f" value={name!r}" if isinstance(name, str) else "")
+                )
+            if not isinstance(content, str):
+                invalid_fields.append(f"content={type(content).__name__}")
+            if not isinstance(media_type, str) or not media_type.strip():
+                invalid_fields.append(
+                    f"media_type={type(media_type).__name__}"
+                    + (f" value={media_type!r}" if isinstance(media_type, str) else "")
+                )
+            if invalid_fields:
+                raise ValueError(
+                    f"Worker artifact at index {len(parsed_artifacts)} has invalid "
+                    f"fields: {', '.join(invalid_fields)}; "
+                    f"received keys={sorted(item.keys())}"
+                )
             parsed_artifacts.append(Artifact(
                 task_id=context.task.id,
                 name=name.strip(),
