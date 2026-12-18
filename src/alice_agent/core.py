@@ -354,7 +354,7 @@ class SQLiteStore:
         return {row["id"]: TaskStatus(row["status"]) for row in rows}
 
     def recover_incomplete_tasks(self, objective_id: str) -> int:
-        """Return interrupted in-flight tasks to pending for fresh-context retry."""
+        """Reconcile interrupted tasks; block any task with tool activity for review."""
         with self._connect() as db:
             rows = db.execute(
                 """SELECT id FROM tasks
