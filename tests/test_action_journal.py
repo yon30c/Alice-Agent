@@ -1,0 +1,57 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
+from alice_agent.fake_tools import build_fake_tool_registry
+from alice_agent.tools import ToolCall, ToolExecutor
+
+
+class ActionJournalTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = SQLiteStore(Path(self.temp.name) / "journal.sqlite")
+        self.objective = Objective("Test objective", "Exercise durable actions")
+        self.task = Task(
+            self.objective.id, "Write value", "Persist one value", ("Value stored",)
+        )
+        self.store.create_objective(self.objective, [self.task])
+        self.store.set_task_status(self.task.id, TaskStatus.RUNNING)
+        self.attempt = self.store.start_attempt(self.task.id)
+        self.registry, self.state = build_fake_tool_registry()
+
+    def test_approved_write_is_journaled_before_and_after_execution(self):
+        executor = ToolExecutor(self.registry, journal=self.store)
+        result = executor.execute(
+            ToolCall("remember", {"key": "answer", "value": "42"}),
+            approved=True, objective_id=self.objective.id,
+            task_id=self.task.id, attempt_id=self.attempt.id,
+        )
+        self.assertTrue(result.success)
+        self.assertEqual(self.state, {"answer": "42"})
+        invocations = self.store.get_tool_invocations(self.task.id)
+        self.assertEqual(len(invocations), 1)
+        self.assertEqual(invocations[0].status, "succeeded")
+        self.assertEqual(json.loads(invocations[0].arguments), {
+            "key": "answer", "value": "42"
+        })
+        self.assertEqual(json.loads(invocations[0].output), {"stored": True})
+
+    def test_interrupted_running_action_becomes_unknown_and_is_not_replayed(self):
+        invocation = self.store.start_tool_invocation(
+            self.objective.id, self.task.id, self.attempt.id,
+            "remember", {"key": "answer", "value": "42"},
+        )
+        self.assertEqual(self.store.recover_incomplete_tasks(self.objective.id), 1)
+        recovered = self.store.get_tool_invocations(self.task.id)
+        self.assertEqual(recovered[0].id, invocation.id)
+        self.assertEqual(recovered[0].status, "unknown")
+        self.assertIn("may have occurred", recovered[0].error_message)
+        self.assertEqual(self.state, {})
+        self.assertEqual(len(self.store.get_tool_invocations(self.task.id)), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
