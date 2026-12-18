@@ -8,7 +8,7 @@ from alice_agent.fake_tools import build_fake_tool_registry
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelWorker
 from alice_agent.runtime import WorkerContext
-from alice_agent.tools import ToolCall, ToolExecutor
+from alice_agent.tools import ToolCall, ToolDefinition, ToolExecutor, ToolPermission
 
 
 class ActionJournalTests(unittest.TestCase):
@@ -40,7 +40,30 @@ class ActionJournalTests(unittest.TestCase):
         self.assertEqual(json.loads(invocations[0].arguments), {
             "key": "answer", "value": "42"
         })
-        self.assertEqual(json.loads(invocations[0].output), {"stored": True})
+        self.assertEqual(json.loads(invocations[0].output), {"stored": True, "key": "answer"})
+
+    def test_failed_write_is_marked_unknown_in_durable_journal(self):
+        def broken_write(_arguments):
+            raise RuntimeError("write failed after request")
+
+        self.registry.register(ToolDefinition(
+            name="broken_write",
+            description="A write that fails after invocation begins.",
+            input_schema={"type": "object", "properties": {}},
+            handler=broken_write,
+            permission=ToolPermission.WRITE,
+        ))
+        result = ToolExecutor(self.registry, journal=self.store).execute(
+            ToolCall("broken_write", {}),
+            approved=True, objective_id=self.objective.id,
+            task_id=self.task.id, attempt_id=self.attempt.id,
+        )
+
+        self.assertFalse(result.success)
+        self.assertEqual(result.error_category, "unknown_side_effect")
+        invocation = self.store.get_tool_invocations(self.task.id)[0]
+        self.assertEqual(invocation.status, "unknown")
+        self.assertEqual(invocation.error_category, "RuntimeError")
 
     def test_interrupted_running_action_becomes_unknown_and_is_not_replayed(self):
         invocation = self.store.start_tool_invocation(
