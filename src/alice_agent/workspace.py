@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .tools import ToolDefinition, ToolError, ToolPermission, ToolRegistry
+from .workspace_contract import WorkspaceBackend
 
 
 MAX_FILE_BYTES = 1_000_000
@@ -119,7 +120,7 @@ class Workspace:
         return self.write_file(path, updated)
 
 
-def build_workspace_registry(workspace: Workspace) -> ToolRegistry:
+def build_workspace_registry(workspace: WorkspaceBackend) -> ToolRegistry:
     """Register the five workspace tools; writes remain approval-gated."""
     registry = ToolRegistry()
 
