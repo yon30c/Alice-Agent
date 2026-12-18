@@ -145,6 +145,37 @@ class ActionJournalTests(unittest.TestCase):
         self.assertEqual(self.state, {})
         self.assertEqual(len(self.store.get_tool_invocations(self.task.id)), 1)
 
+    def test_confirmed_failed_action_can_be_retried_after_reconciliation(self):
+        first = self.store.start_tool_invocation(
+            self.objective.id, self.task.id, self.attempt.id,
+            "remember", {"key": "answer", "value": "42"},
+        )
+        self.store.finish_tool_invocation(
+            first.id, status="unknown",
+            error_category="interrupted", error_message="External outcome uncertain",
+        )
+        self.store.set_task_status(self.task.id, TaskStatus.BLOCKED)
+        self.store.reconcile_tool_invocation(
+            first.id, outcome="failed",
+            note="Checked remote system; no record was created.",
+        )
+        self.store.resume_blocked_task(self.task.id)
+        self.store.set_task_status(self.task.id, TaskStatus.RUNNING)
+        next_attempt = self.store.start_attempt(self.task.id)
+
+        result = ToolExecutor(self.registry, journal=self.store).execute(
+            ToolCall("remember", {"key": "answer", "value": "42"}),
+            approved=True, objective_id=self.objective.id,
+            task_id=self.task.id, attempt_id=next_attempt.id,
+        )
+
+        self.assertTrue(result.success)
+        self.assertEqual(self.state, {"answer": "42"})
+        invocations = self.store.get_tool_invocations(self.task.id)
+        self.assertEqual(len(invocations), 2)
+        self.assertEqual(invocations[0].status, "failed")
+        self.assertEqual(invocations[1].status, "succeeded")
+
 
 if __name__ == "__main__":
     unittest.main()
