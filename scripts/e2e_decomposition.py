@@ -100,7 +100,7 @@ def main():
             options={
                 "temperature": 0,
                 "num_ctx": 8192,
-                "num_predict": 4096,
+                "num_predict": 6144,
             },
             keep_alive="5m",
         )
