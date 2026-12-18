@@ -1,4 +1,4 @@
-"""Stateless Ollama adapter using the native /api/chat protocol."""
+"""Ollama model configuration with a legacy stateless /api/chat adapter."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .providers import ModelRequest, ModelResponse, ModelToolCall
 
 
 class OllamaProvider:
-    """Make one stateless chat completion; callers own any per-task history."""
+    """Configure a fresh PydanticAI Ollama model; retain generate() for test fakes."""
 
     def __init__(
         self,
