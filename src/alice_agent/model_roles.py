@@ -255,7 +255,12 @@ class ModelWorker:
             request = ModelRequest(
                 system_prompt=(
                     "Execute the assigned task. You may request one registered tool "
-                    "at a time, or return a final answer. Return only JSON in one of "
+                    "at a time, or return a final answer. If workspace file tools are "
+                    "available and the task involves a project or code, inspect existing "
+                    "files before creating or changing them. Reuse the existing project "
+                    "structure and interfaces; do not invent parallel implementations. "
+                    "Read a file before editing it, and make focused changes. The workspace "
+                    "is shared by tasks but your model context is not. Return only JSON in one of "
                     "these forms: "
                     '{"type":"tool_call","name":string,"arguments":object} or '
                     '{"type":"final","result":string,"artifacts":'
