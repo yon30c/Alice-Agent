@@ -33,11 +33,19 @@ class ModelDecomposer:
     ) -> tuple[Task, ...] | None:
         request = ModelRequest(
             system_prompt=(
-                "You are a task planner. Decide whether this task needs smaller "
-                "independent child tasks. Return only JSON: "
+                "You are a task planner. Decide whether this task genuinely requires "
+                "smaller independent child tasks before it can be executed. "
+                "A task that produces one deliverable or can be completed directly "
+                "must not be decomposed. Choose exactly one valid response state: "
+                "if should_decompose is false, tasks MUST be an empty array []; "
+                "if should_decompose is true, tasks MUST contain one or more "
+                "necessary, independent child tasks. Never include child tasks when "
+                "should_decompose is false, and never return an empty tasks array "
+                "when should_decompose is true. Do not create artificial subtasks "
+                "merely to restate or divide a straightforward task. "
+                "Return only JSON matching this structure: "
                 '{"should_decompose": boolean, "tasks": [{"title": string, '
                 '"description": string, "acceptance_criteria": [string]}]}. '
-                "If no decomposition is needed, use false and an empty tasks array. "
                 "Correct any previous planning errors: " + json.dumps(previous_failures)
             ),
             user_prompt=json.dumps({
