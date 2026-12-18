@@ -7,6 +7,12 @@ from typing import Any, Callable
 
 from .core import Artifact, Task
 from .providers import ModelProvider, ModelRequest
+from .response_schemas import (
+    PLANNER_RESPONSE_SCHEMA,
+    TOOL_WORKER_RESPONSE_SCHEMA,
+    VERIFIER_RESPONSE_SCHEMA,
+    WORKER_RESPONSE_SCHEMA,
+)
 from .runtime import TaskOutput, Verification, WorkerContext
 from .tools import ToolCall, ToolDefinition, ToolError, ToolExecutor, ToolPermission
 
@@ -71,7 +77,7 @@ class ModelDecomposer:
                 "description": task.description,
                 "acceptance_criteria": task.acceptance_criteria,
             }, ensure_ascii=False),
-            response_format="json",
+            response_format=PLANNER_RESPONSE_SCHEMA,
             metadata=(("role", "decomposer"),),
         )
         data = _json_object(self.provider.generate(request).content, "Decomposer")
@@ -225,7 +231,7 @@ class ModelWorker:
                     "actually performed them."
                 ),
                 user_prompt=json.dumps(task_payload, ensure_ascii=False),
-                response_format="json",
+                response_format=WORKER_RESPONSE_SCHEMA,
                 metadata=(("role", "worker"),),
             )
             data = _json_object(self.provider.generate(request).content, "Worker")
@@ -262,7 +268,7 @@ class ModelWorker:
                     "available_tools": available_tools,
                     "tool_results": tool_trace,
                 }, ensure_ascii=False),
-                response_format="json",
+                response_format=TOOL_WORKER_RESPONSE_SCHEMA,
                 metadata=(("role", "worker"),),
             )
             data = _json_object(self.provider.generate(request).content, "Worker")
@@ -359,7 +365,7 @@ class ModelVerifier:
                     for item in output.artifacts
                 ],
             }, ensure_ascii=False),
-            response_format="json",
+            response_format=VERIFIER_RESPONSE_SCHEMA,
             metadata=(("role", "verifier"),),
         )
         data = _json_object(self.provider.generate(request).content, "Verifier")
