@@ -123,7 +123,13 @@ Each worker invocation receives a newly constructed context with an empty conver
 
 Worker/verifier execution attempts are persisted with monotonically increasing per-task numbers, status, output, concise error category/message, and timestamps. The runner bounds attempts with `max_attempts` (default 2). Every retry starts a new worker context and receives only concise failure records from earlier attempts. Verification rejection is treated as a failed attempt. On restart, unfinished running attempts are marked `interrupted` and their tasks return to `pending`. Planner/decomposer calls also use a bounded retry budget (`max_planning_attempts`, defaulting to `max_attempts`); failures and successful planning calls are persisted as task events. Model-backed planning receives concise failure feedback on retries. Optional exponential backoff is configurable and defaults to zero seconds.
 
-## 8. Recovery semantics
+## 8. Tool execution boundary
+
+A worker may optionally run a bounded tool-use loop inside its task execution. Each model request remains stateless; the current task's tool results are supplied explicitly on the next request and discarded when the worker returns. The loop can invoke only registered tools, validates each argument object against its declared schema, and returns structured tool errors to the model so it can adjust. The default maximum is five tool calls per task execution.
+
+Read-only tools are callable directly. Write/destructive tools are denied unless an application-provided approval callback approves that specific tool and argument set. The model cannot approve its own request. Tool calls are not automatically retried. The current fake-tool integration validates the loop and approval boundary; durable action journaling and real external adapters must be added before enabling side-effecting production tools.
+
+## 9. Recovery semantics
 
 - A process restart must not erase objective, task, artifact, or event records.
 - A task left in `running` without a live attempt is reconciled as interrupted.
@@ -133,7 +139,7 @@ Worker/verifier execution attempts are persisted with monotonically increasing p
 - Repeating the same failed action without changing inputs or strategy is not considered recovery.
 - Uncertain side effects must be checked before retrying non-idempotent actions.
 
-## 9. First milestone acceptance criteria
+## 10. First milestone acceptance criteria
 
 The first end-to-end proof is successful only when a standalone test can demonstrate:
 
