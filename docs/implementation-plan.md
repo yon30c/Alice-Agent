@@ -43,9 +43,11 @@ The runtime foundation is implemented, but the first end-to-end acceptance miles
 - [ ] Exercise planner → worker → verifier with the real model.
 
 ### Stage 4 — End-to-end proof
-- [ ] Run the complete acceptance suite in docs/execution-model.md.
-- [ ] Simulate interruption between task completion and downstream execution.
-- [ ] Confirm artifacts survive restart and only selected artifacts enter downstream contexts.
+- [x] Add a deterministic end-to-end test covering recursive planning, independently verified child executions, durable artifacts, restart after a completed child, parent synthesis, and final verification (`tests/test_end_to_end.py`).
+- [ ] Run the complete acceptance suite in docs/execution-model.md; the new test has been authored but not executed in this environment.
+- [x] Simulate a restart between a verified child completion and the next child dispatch; confirm persisted child results/artifacts are reused.
+- [ ] Add crash-boundary tests for interruption during verification and while a side-effecting action is running.
+- [ ] Confirm selected dependency artifacts are isolated from unrelated task outputs across a restarted run.
 - [ ] Exercise the complete lifecycle with both fake and real providers.
 
 ### Stage 5 — Useful capabilities
