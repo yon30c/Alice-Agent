@@ -1,8 +1,8 @@
 """Real Gemma 4 E4B recovery E2E: stop after two tasks, then resume across processes.
 
 Usage:
-  python scripts/e2e_gemma4-e4b_recovery.py start
-  python scripts/e2e_gemma4-e4b_recovery.py resume
+  python scripts/e2e_gemma4_recovery.py start
+  python scripts/e2e_gemma4_recovery.py resume
 
 During resume, press Ctrl+C while a WORKER GENERATION is in progress.
 The running attempt remains durable and is recovered as interrupted next time.
@@ -141,7 +141,7 @@ def report(store, objective_id):
 def main():
     if len(sys.argv) != 2 or sys.argv[1] not in {"start", "resume"}:
         raise SystemExit(
-            "Usage: python scripts/e2e_gemma4-e4b_recovery.py start|resume"
+            "Usage: python scripts/e2e_gemma4_recovery.py start|resume"
         )
 
     mode = sys.argv[1]
