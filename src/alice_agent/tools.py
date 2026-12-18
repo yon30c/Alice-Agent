@@ -161,9 +161,9 @@ class ToolExecutor:
             except Exception as exc:
                 if invocation is not None:
                     self.journal.finish_tool_invocation(
-                        invocation.id, status="failed",
+                        invocation.id, status="unknown",
                         error_category=type(exc).__name__,
-                        error_message=str(exc).strip()[:1000] or type(exc).__name__,
+                        error_message="Handler raised after invocation began; external effect may have occurred",
                     )
                 raise
             try:
