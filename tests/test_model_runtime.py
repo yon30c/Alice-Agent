@@ -71,6 +71,51 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
         self.assertIn("Correct each reported deficiency",
                       provider.requests[0].system_prompt)
 
+    def test_verifier_rejects_claim_without_implementation_code(self):
+        objective = Objective("Build inventory", "Implement a Book data structure.")
+        task = Task(
+            objective.id,
+            "Define Book Data Structure",
+            "Define a Python class for a Book.",
+            ("A Book class with required fields is implemented.",),
+        )
+        provider = FakeModelProvider([
+            '{"accepted": true, "reason": "The worker says the class exists."}'
+        ])
+        output = __import__(
+            "alice_agent.runtime", fromlist=["TaskOutput"]
+        ).TaskOutput(
+            "The Book data structure has been defined in book.py.",
+        )
+
+        verification = ModelVerifier(provider).verify(task, output)
+
+        self.assertFalse(verification.accepted)
+        self.assertIn("supplied no code", verification.reason)
+        self.assertEqual(len(provider.requests), 0)
+
+    def test_verifier_acceptance_path_receives_actual_code_artifact(self):
+        objective = Objective("Build inventory", "Implement a Book data structure.")
+        task = Task(
+            objective.id,
+            "Define Book Data Structure",
+            "Define a Python class for a Book.",
+            ("A Book class with required fields is implemented.",),
+        )
+        provider = FakeModelProvider([
+            '{"accepted": true, "reason": "The Book class implementation is present."}'
+        ])
+        from alice_agent.runtime import Artifact, TaskOutput
+        output = TaskOutput(
+            "Created book.py.",
+            (Artifact(task.id, "book.py", "class Book:\\n    pass", "text/x-python"),),
+        )
+
+        verification = ModelVerifier(provider).verify(task, output)
+
+        self.assertTrue(verification.accepted)
+        self.assertEqual(len(provider.requests), 1)
+
     def test_runner_completes_task_through_independent_model_roles(self):
         with tempfile.TemporaryDirectory() as directory:
             store = SQLiteStore(Path(directory) / "agent.db")
