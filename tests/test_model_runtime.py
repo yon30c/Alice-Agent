@@ -6,7 +6,7 @@ from pathlib import Path
 from alice_agent.core import Objective, SQLiteStore, Task, TaskStatus
 from alice_agent.fake_provider import FakeModelProvider
 from alice_agent.model_roles import ModelDecomposer, ModelVerifier, ModelWorker
-from alice_agent.runtime import SequentialRunner, WorkerContext
+from alice_agent.runtime import Artifact, SequentialRunner, TaskOutput, WorkerContext
 
 
 class ModelRuntimeIntegrationTests(unittest.TestCase):
@@ -82,9 +82,7 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
         provider = FakeModelProvider([
             '{"accepted": true, "reason": "The worker says the class exists."}'
         ])
-        output = __import__(
-            "alice_agent.runtime", fromlist=["TaskOutput"]
-        ).TaskOutput(
+        output = TaskOutput(
             "The Book data structure has been defined in book.py.",
         )
 
@@ -105,10 +103,9 @@ class ModelRuntimeIntegrationTests(unittest.TestCase):
         provider = FakeModelProvider([
             '{"accepted": true, "reason": "The Book class implementation is present."}'
         ])
-        from alice_agent.runtime import Artifact, TaskOutput
         output = TaskOutput(
             "Created book.py.",
-            (Artifact(task.id, "book.py", "class Book:\\n    pass", "text/x-python"),),
+            (Artifact(task.id, "book.py", "class Book:\n    pass", "text/x-python"),),
         )
 
         verification = ModelVerifier(provider).verify(task, output)
