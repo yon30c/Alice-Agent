@@ -51,7 +51,8 @@ The first runtime foundation is in place:
 - Optional bounded model-driven tool loop inside a task execution; tool results are passed explicitly to the next stateless model request.
 - Application-controlled approval callback for write/destructive tools; model requests cannot approve themselves.
 - SQLite durable action journal records approved tool calls before execution and records their outcomes.
-- Interrupted in-flight tool calls become `unknown` and are never automatically replayed.
+- Interrupted in-flight tool calls become `unknown`; tasks with tool activity are blocked for reconciliation rather than retried.
+- Write/destructive tool definitions require a durable journal by default; local fake tools can explicitly opt out.
 - Bounded planner retries with durable lifecycle events; model-backed planning receives concise feedback from prior failed attempts.
 - Optional exponential retry backoff, disabled by default and capped at 30 seconds per delay.
 
